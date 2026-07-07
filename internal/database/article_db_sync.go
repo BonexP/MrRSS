@@ -519,6 +519,27 @@ func (db *DB) MarkArticlesRelativeToPublishedTimeWithSync(referencePublishedAt t
 	return count, syncRequests, nil
 }
 
+// UpdateMinifluxFeedID updates the Miniflux feed ID for a local feed
+func (db *DB) UpdateMinifluxFeedID(feedID int64, minifluxFeedID int64) error {
+	db.WaitForReady()
+
+	query := "UPDATE feeds SET miniflux_feed_id = ?, is_miniflux_source = 1 WHERE id = ?"
+	_, err := db.Exec(query, minifluxFeedID, feedID)
+	if err != nil {
+		return err
+	}
+
+	log.Printf("[UpdateMinifluxFeedID] Updated feed %d with Miniflux feed ID: %d", feedID, minifluxFeedID)
+	return nil
+}
+
+// GetMinifluxConfig retrieves Miniflux configuration
+func (db *DB) GetMinifluxConfig() (serverURL, apiKey string, err error) {
+	serverURL, _ = db.GetSetting("miniflux_server_url")
+	apiKey, err = db.GetEncryptedSetting("miniflux_api_key")
+	return
+}
+
 // collectSyncRequests collects sync requests for articles that belong to FreshRSS feeds
 func (db *DB) collectSyncRequests(articles []articleInfo) []SyncRequest {
 	freshrssEnabled, _ := db.GetSetting("freshrss_enabled")

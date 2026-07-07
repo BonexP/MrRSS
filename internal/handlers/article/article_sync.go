@@ -79,9 +79,10 @@ func HandleToggleFavoriteWithImmediateSync(h *core.Handler, w http.ResponseWrite
 
 // performImmediateSync performs an immediate sync to FreshRSS in a background goroutine
 func performImmediateSync(h *core.Handler, syncReq *database.SyncRequest) {
-	// Check if FreshRSS is enabled and configured
-	enabled, _ := h.DB.GetSetting("freshrss_enabled")
-	if enabled != "true" {
+	ctx := context.Background()
+
+	freshrssEnabled, _ := h.DB.GetSetting("freshrss_enabled")
+	if freshrssEnabled != "true" {
 		return
 	}
 
@@ -91,18 +92,14 @@ func performImmediateSync(h *core.Handler, syncReq *database.SyncRequest) {
 		return
 	}
 
-	// Create sync service
 	syncService := freshrss.NewBidirectionalSyncService(serverURL, username, password, h.DB)
-
-	// Perform immediate sync
-	ctx := context.Background()
 	err = syncService.SyncArticleStatus(ctx, syncReq.ArticleID, syncReq.ArticleURL, syncReq.Action)
 	if err != nil {
-		log.Printf("[Immediate Sync] Failed for article %d: %v", syncReq.ArticleID, err)
-		// Enqueue for retry during next global sync
+		log.Printf("[Immediate Sync] FreshRSS failed for article %d: %v", syncReq.ArticleID, err)
 		_ = h.DB.EnqueueSyncChange(syncReq.ArticleID, syncReq.ArticleURL, syncReq.Action)
 		log.Printf("[Immediate Sync] Enqueued article %d for retry", syncReq.ArticleID)
-	} else {
-		log.Printf("[Immediate Sync] Success for article %d: %s", syncReq.ArticleID, syncReq.Action)
+		return
 	}
+
+	log.Printf("[Immediate Sync] FreshRSS success for article %d: %s", syncReq.ArticleID, syncReq.Action)
 }

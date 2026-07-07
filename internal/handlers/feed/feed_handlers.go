@@ -3,6 +3,7 @@ package feed
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -103,13 +104,18 @@ func HandleAddFeed(h *core.Handler, w http.ResponseWriter, r *http.Request) {
 		feedURL = "email://" + req.EmailAddress
 	}
 
-	// Check if feed with this URL already exists (excluding FreshRSS feeds)
+	// Check if feed with this URL already exists (excluding FreshRSS feeds, including Miniflux feeds)
 	var existingID int64
 	var existingIsFreshRSS bool
-	err := h.DB.QueryRow("SELECT id, is_freshrss_source FROM feeds WHERE url = ?", feedURL).Scan(&existingID, &existingIsFreshRSS)
+	var existingIsMiniflux bool
+	err := h.DB.QueryRow("SELECT id, COALESCE(is_freshrss_source, 0), COALESCE(is_miniflux_source, 0) FROM feeds WHERE url = ?", feedURL).Scan(&existingID, &existingIsFreshRSS, &existingIsMiniflux)
 	if err == nil && !existingIsFreshRSS {
 		// Feed exists and is not a FreshRSS feed - return conflict error
-		response.Error(w, err, http.StatusConflict)
+		reason := "local"
+		if existingIsMiniflux {
+			reason = "Miniflux"
+		}
+		response.Error(w, fmt.Errorf("feed with this URL already exists as a %s feed", reason), http.StatusConflict)
 		return
 	}
 

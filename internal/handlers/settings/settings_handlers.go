@@ -59,11 +59,39 @@ func HandleSettings(h *core.Handler, w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		// Detect Miniflux disable: check if miniflux_enabled is changing from "true" to "false"
+		var cleanupMiniflux bool
+		if val, exists := req["miniflux_enabled"]; exists && val == "false" {
+			current, _ := h.DB.GetSetting("miniflux_enabled")
+			cleanupMiniflux = current == "true"
+		}
+
+		// Detect FreshRSS disable (same pattern)
+		var cleanupFreshrss bool
+		if val, exists := req["freshrss_enabled"]; exists && val == "false" {
+			current, _ := h.DB.GetSetting("freshrss_enabled")
+			cleanupFreshrss = current == "true"
+		}
+
 		// Save settings using the definition-driven approach
 		if err := SaveSettings(h, req); err != nil {
 			log.Printf("Failed to save settings: %v", err)
 			response.Error(w, err, http.StatusInternalServerError)
 			return
+		}
+
+		// Cleanup Miniflux data after successful disable
+		if cleanupMiniflux {
+			if err := h.DB.CleanupMinifluxData(); err != nil {
+				log.Printf("Failed to cleanup Miniflux data: %v", err)
+			}
+		}
+
+		// Cleanup FreshRSS data after successful disable
+		if cleanupFreshrss {
+			if err := h.DB.CleanupFreshRSSData(); err != nil {
+				log.Printf("Failed to cleanup FreshRSS data: %v", err)
+			}
 		}
 
 		// Re-fetch all settings after save to return updated values

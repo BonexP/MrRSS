@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=MrRSS
+Comment=A modern, standalone RSS reader
+Exec=MrRSS
+Icon=MrRSS
+Terminal=false
+Type=Application
+Categories=Network;News;

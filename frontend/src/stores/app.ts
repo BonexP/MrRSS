@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia';
 import { ref, computed, type Ref } from 'vue';
-import type { Article, Feed, Tag, UnreadCounts, RefreshProgress, MinifluxFeed, MinifluxEntry, MinifluxCategory } from '@/types/models';
+import type { Article, Feed, Tag, UnreadCounts, RefreshProgress, MinifluxEntry } from '@/types/models';
 import type { FilterCondition } from '@/types/filter';
 import { useSettings } from '@/composables/core/useSettings';
 import { useMinifluxStore } from '@/stores/miniflux';
@@ -110,24 +110,13 @@ export const useAppStore = defineStore('app', () => {
 
   // Miniflux helpers
   function isMinifluxFeedId(id: number): boolean {
-    return id < 0;
+    if (id < 0) return true;
+    const feed = feeds.value.find(f => f.id === id);
+    return feed?.is_miniflux_source === true || feed?.miniflux_feed_id !== undefined && feed.miniflux_feed_id > 0;
   }
 
   function isMinifluxArticle(article: Article): boolean {
     return article.feed_id < 0;
-  }
-
-  function convertMinifluxFeedToFeed(mf: MinifluxFeed): Feed {
-    return {
-      id: -mf.id,
-      url: mf.feed_url,
-      title: mf.title,
-      category: mf.category?.title || '',
-      last_fetched_at: mf.checked_at || '',
-      website_url: mf.site_url || '',
-      is_miniflux_source: true,
-      miniflux_feed_id: mf.id,
-    };
   }
 
   function convertMinifluxEntryToArticle(entry: MinifluxEntry): Article {
@@ -311,19 +300,10 @@ export const useAppStore = defineStore('app', () => {
         throw e;
       }
 
-      // Merge Miniflux feeds if enabled
-      try {
-        const minifluxStore = useMinifluxStore();
-        const mfFeeds = await minifluxStore.fetchFeeds();
-        if (mfFeeds.length > 0) {
-          await minifluxStore.fetchCategories();
-          const converted = mfFeeds.map(convertMinifluxFeedToFeed);
-          data = [...data, ...converted];
-          console.log('[App Store] fetchFeeds: merged %d Miniflux feeds', mfFeeds.length);
-        }
-      } catch (e) {
-        console.error('[App Store] Error fetching Miniflux feeds:', e);
-      }
+      // Miniflux feeds are already included in GET /api/feeds
+      // via FeedSyncService.createFeedsFromServer().
+      // No proxy merge needed — the local feed list is the
+      // authoritative sidebar source with is_miniflux_source=true.
 
       feeds.value = data;
 

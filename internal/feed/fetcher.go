@@ -208,14 +208,17 @@ func (f *Fetcher) FetchAll(ctx context.Context) {
 		return
 	}
 
-	// Filter out FreshRSS feeds, never-refresh feeds, and custom interval feeds
+	// Filter out FreshRSS feeds, Miniflux feeds, never-refresh feeds, and custom interval feeds
 	filteredFeeds := make([]models.Feed, 0, len(feeds))
 	freshRSSCount := 0
+	minifluxCount := 0
 	neverRefreshCount := 0
 	customIntervalCount := 0
 	for _, feed := range feeds {
 		if feed.IsFreshRSSSource {
 			freshRSSCount++
+		} else if feed.IsMinifluxSource {
+			minifluxCount++
 		} else if feed.RefreshInterval == -2 {
 			// Skip feeds with never refresh mode
 			neverRefreshCount++

@@ -6,12 +6,18 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"MrRSS/internal/handlers/core"
 	"MrRSS/internal/handlers/response"
 	"MrRSS/internal/miniflux"
 )
+
+// syncMutex serializes Miniflux feed list syncs to prevent concurrent sync operations.
+// Without this, multiple refreshFeeds() calls could spawn overlapping goroutines,
+// each creating independent FeedSyncService instances.
+var syncMutex sync.Mutex
 
 func getMinifluxClient(h *core.Handler) (*miniflux.Client, error) {
 	serverURL, _ := h.DB.GetSetting("miniflux_server_url")
@@ -140,7 +146,8 @@ func HandleArticles(h *core.Handler, w http.ResponseWriter, r *http.Request) {
 		filter.Status = v
 	}
 	if v := r.URL.Query().Get("starred"); v == "true" {
-		filter.Starred = true
+		starred := true
+		filter.Starred = &starred
 	}
 	if v := r.URL.Query().Get("limit"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
@@ -392,8 +399,7 @@ func HandleTestConnection(h *core.Handler, w http.ResponseWriter, r *http.Reques
 	})
 }
 
-// HandleSync performs a sync with the Miniflux server:
-// pulls feeds/categories/counters and pushes pending status changes
+// HandleSync performs a feed list sync with the Miniflux server.
 func HandleSync(h *core.Handler, w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		response.Error(w, nil, http.StatusMethodNotAllowed)
@@ -411,49 +417,35 @@ func HandleSync(h *core.Handler, w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	client := miniflux.NewClient(serverURL, apiKey)
-
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		syncMutex.Lock()
+		defer syncMutex.Unlock()
+
+		syncService := miniflux.NewFeedSyncService(serverURL, apiKey, h.DB)
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 
-		miniflux.Logger.Printf("[Miniflux Sync] Starting sync...")
-
-		if err := client.TestConnection(ctx); err != nil {
-			miniflux.Logger.Printf("[Miniflux Sync] Connection failed: %v", err)
-			return
-		}
-
-		feeds, err := client.GetFeeds(ctx)
-		if err != nil {
-			miniflux.Logger.Printf("[Miniflux Sync] Failed to get feeds: %v", err)
-			return
-		}
-		miniflux.Logger.Printf("[Miniflux Sync] Fetched %d feeds", len(feeds))
-
-		_, err = client.GetCategoriesWithCounts(ctx)
-		if err != nil {
-			miniflux.Logger.Printf("[Miniflux Sync] Failed to get categories: %v", err)
-		}
-
-		_, err = client.GetCounters(ctx)
-		if err != nil {
-			miniflux.Logger.Printf("[Miniflux Sync] Failed to get counters: %v", err)
-		}
+		miniflux.Logger.Printf("[Miniflux Sync] Starting feed list sync...")
+		result := syncService.Sync(ctx)
 
 		lastSyncTime := time.Now().Format(time.RFC3339)
 		_ = h.DB.SetSetting("miniflux_last_sync_time", lastSyncTime)
 
-		miniflux.Logger.Printf("[Miniflux Sync] Sync completed: %d feeds, %s", len(feeds), lastSyncTime)
+		if result.SessionErr != nil {
+			miniflux.Logger.Printf("[Miniflux Sync] Failed: %v", result.SessionErr)
+		} else {
+			miniflux.Logger.Printf("[Miniflux Sync] Completed: %d feeds synced, duration=%s",
+				result.FeedsSynced, result.Duration)
+		}
 	}()
 
 	response.JSON(w, map[string]interface{}{
 		"status":  "sync_started",
-		"message": "Miniflux synchronization started",
+		"message": "Miniflux feed list sync started",
 	})
 }
 
-// HandleSyncStatus returns the current Miniflux sync status
+// HandleSyncStatus returns the current Miniflux feed list sync status.
 func HandleSyncStatus(h *core.Handler, w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		response.Error(w, nil, http.StatusMethodNotAllowed)

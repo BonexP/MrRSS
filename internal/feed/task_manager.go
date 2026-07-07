@@ -175,9 +175,9 @@ func (tm *TaskManager) MarkCompleted() {
 // AddToQueueHead adds a task to the queue head (highest priority)
 // Used for: manual add, manual refresh
 func (tm *TaskManager) AddToQueueHead(ctx context.Context, feed models.Feed, reason TaskReason) {
-	// Skip FreshRSS feeds - they are refreshed via sync, not standard refresh
-	if feed.IsFreshRSSSource {
-		log.Printf("Skipping FreshRSS feed %s (refreshed via sync only)", feed.Title)
+	// Skip FreshRSS feeds and Miniflux feeds - they are refreshed via sync, not standard refresh
+	if feed.IsFreshRSSSource || feed.IsMinifluxSource {
+		log.Printf("Skipping %s feed %s (refreshed via sync only)", map[bool]string{true: "Miniflux", false: "FreshRSS"}[feed.IsMinifluxSource], feed.Title)
 		return
 	}
 
@@ -241,9 +241,9 @@ func (tm *TaskManager) AddToQueueHead(ctx context.Context, feed models.Feed, rea
 // AddToQueueTail adds a task to the queue tail (lowest priority)
 // Used for: scheduled refresh with custom interval
 func (tm *TaskManager) AddToQueueTail(ctx context.Context, feed models.Feed, reason TaskReason) {
-	// Skip FreshRSS feeds - they are refreshed via sync, not standard refresh
-	if feed.IsFreshRSSSource {
-		log.Printf("Skipping FreshRSS feed %s (refreshed via sync only)", feed.Title)
+	// Skip FreshRSS feeds and Miniflux feeds - they are refreshed via sync, not standard refresh
+	if feed.IsFreshRSSSource || feed.IsMinifluxSource {
+		log.Printf("Skipping %s feed %s (refreshed via sync only)", map[bool]string{true: "Miniflux", false: "FreshRSS"}[feed.IsMinifluxSource], feed.Title)
 		return
 	}
 
@@ -318,18 +318,18 @@ func (tm *TaskManager) AddGlobalRefresh(ctx context.Context, feeds []models.Feed
 		return
 	}
 
-	// Filter out FreshRSS feeds - they are refreshed via sync, not standard refresh
+	// Filter out FreshRSS feeds and Miniflux feeds - they are refreshed via sync, not standard refresh
 	filteredFeeds := make([]models.Feed, 0, len(feeds))
 	skippedCount := 0
 	for _, feed := range feeds {
-		if feed.IsFreshRSSSource {
+		if feed.IsFreshRSSSource || feed.IsMinifluxSource {
 			skippedCount++
 		} else {
 			filteredFeeds = append(filteredFeeds, feed)
 		}
 	}
 	if skippedCount > 0 {
-		log.Printf("Filtered out %d FreshRSS feeds from global refresh (refreshed via sync only)", skippedCount)
+		log.Printf("Filtered out %d FreshRSS/Miniflux feeds from global refresh (refreshed via sync only)", skippedCount)
 	}
 	feeds = filteredFeeds
 
@@ -416,6 +416,11 @@ func (tm *TaskManager) AddGlobalRefresh(ctx context.Context, feeds []models.Feed
 // Used for: article click triggered refresh
 // Returns a function that should be called when the task completes
 func (tm *TaskManager) ExecuteImmediately(ctx context.Context, feed models.Feed) func() {
+	if feed.IsMinifluxSource {
+		log.Printf("Skipping Miniflux feed %s (fetched via proxy)", feed.Title)
+		return func() {}
+	}
+
 	tm.stateMutex.RLock()
 	isStopped := tm.isStopped
 	tm.stateMutex.RUnlock()
