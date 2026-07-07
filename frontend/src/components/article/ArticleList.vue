@@ -26,6 +26,7 @@ import { useArticleActions } from '@/composables/article/useArticleActions';
 import { useShowPreviewImages } from '@/composables/ui/useShowPreviewImages';
 import { useSettings } from '@/composables/core/useSettings';
 import { parseSettingsData } from '@/composables/core/useSettings.generated';
+import { useMinifluxStore } from '@/stores/miniflux';
 import { openInBrowser } from '@/utils/browser';
 import { proxyImagesInHtml, isMediaCacheEnabled } from '@/utils/mediaProxy';
 import type { Article } from '@/types/models';
@@ -381,6 +382,19 @@ function onToggleFilter(): void {
   showFilterModal.value = !showFilterModal.value;
 }
 
+async function refreshReadRelatedCounts(): Promise<void> {
+  await store.fetchUnreadCounts();
+  await store.fetchFilterCounts();
+}
+
+async function markArticleAsRead(article: Article): Promise<void> {
+  if (article.is_read) return;
+  const ok = await store.markArticleReadState(article, true);
+  if (ok) {
+    await refreshReadRelatedCounts();
+  }
+}
+
 // Show tooltip when hovering over refresh button
 function onRefreshTooltipShow(): void {
   showRefreshTooltip.value = true;
@@ -410,15 +424,7 @@ function selectArticle(article: Article): void {
   if (openInBrowserMode) {
     // Mark as read if not already read
     if (!article.is_read) {
-      article.is_read = true;
-      fetch(`/api/articles/read?id=${article.id}&read=true`, { method: 'POST' })
-        .then(async () => {
-          await store.fetchUnreadCounts();
-          await store.fetchFilterCounts();
-        })
-        .catch((e) => {
-          console.error('Error marking as read:', e);
-        });
+      markArticleAsRead(article).catch((e) => console.error('Error marking as read:', e));
     }
     // Open article URL in browser
     openInBrowser(article.url);
@@ -439,17 +445,9 @@ function selectArticle(article: Article): void {
 
   store.currentArticleId = article.id;
   if (!article.is_read) {
-    article.is_read = true;
     // Add to temporarily keep list so it doesn't disappear immediately
     temporarilyKeepArticles.value.add(article.id);
-    fetch(`/api/articles/read?id=${article.id}&read=true`, { method: 'POST' })
-      .then(async () => {
-        await store.fetchUnreadCounts();
-        await store.fetchFilterCounts();
-      })
-      .catch((e) => {
-        console.error('Error marking as read:', e);
-      });
+    markArticleAsRead(article).catch((e) => console.error('Error marking as read:', e));
   }
 }
 
@@ -527,17 +525,14 @@ async function markAllAsRead(): Promise<void> {
   // If filters are active, mark only filtered articles as read
   if (activeFilters.value.length > 0) {
     try {
-      // Get IDs of filtered articles
-      const articleIds = filteredArticlesFromServer.value.map((a) => a.id);
-      if (articleIds.length === 0) {
+      const articlesToMark = filteredArticlesFromServer.value;
+      if (articlesToMark.length === 0) {
         window.showToast(t('article.action.noArticlesToMark'), 'info');
         return;
       }
 
       // Mark all filtered articles as read
-      await Promise.all(
-        articleIds.map((id) => fetch(`/api/articles/read?id=${id}&read=true`, { method: 'POST' }))
-      );
+      await Promise.all(articlesToMark.map((article) => store.markArticleReadState(article, true)));
 
       // Refresh articles and counts
       await store.fetchArticles();
@@ -598,29 +593,29 @@ async function openCardModal(article: Article): Promise<void> {
 
   // Mark as read
   if (!article.is_read) {
-    article.is_read = true;
     temporarilyKeepArticles.value.add(article.id);
-    fetch(`/api/articles/read?id=${article.id}&read=true`, { method: 'POST' })
-      .then(async () => {
-        await store.fetchUnreadCounts();
-        await store.fetchFilterCounts();
-      })
-      .catch((e) => console.error('Error marking as read:', e));
+    markArticleAsRead(article).catch((e) => console.error('Error marking as read:', e));
   }
 
   // Load article content
   try {
-    const mediaCacheEnabled = await isMediaCacheEnabled();
-    const res = await fetch(`/api/articles/content?id=${article.id}`);
-    if (res.ok) {
-      const data = await res.json();
-      let content = data.content || '';
-      if (mediaCacheEnabled && content) {
-        content = proxyImagesInHtml(content, article.url);
-      }
-      cardModalContent.value = content;
+    if (store.isMinifluxArticle(article)) {
+      const minifluxStore = useMinifluxStore();
+      const entry = await minifluxStore.fetchEntry(-article.id);
+      cardModalContent.value = entry?.content || '';
     } else {
-      cardModalContent.value = '';
+      const mediaCacheEnabled = await isMediaCacheEnabled();
+      const res = await fetch(`/api/articles/content?id=${article.id}`);
+      if (res.ok) {
+        const data = await res.json();
+        let content = data.content || '';
+        if (mediaCacheEnabled && content) {
+          content = proxyImagesInHtml(content, article.url);
+        }
+        cardModalContent.value = content;
+      } else {
+        cardModalContent.value = '';
+      }
     }
   } catch (e) {
     console.error('Error loading article content:', e);
@@ -658,8 +653,7 @@ async function cardModalToggleRead(): Promise<void> {
   const newReadState = !article.is_read;
 
   try {
-    await fetch(`/api/articles/read?id=${article.id}&read=${newReadState}`, { method: 'POST' });
-    article.is_read = newReadState;
+    await store.markArticleReadState(article, newReadState);
     await store.fetchUnreadCounts();
     await store.fetchFilterCounts();
   } catch (e) {
@@ -673,10 +667,7 @@ async function cardModalToggleFavorite(): Promise<void> {
   const newFavoriteState = !article.is_favorite;
 
   try {
-    await fetch(`/api/articles/favorite?id=${article.id}&favorite=${newFavoriteState}`, {
-      method: 'POST',
-    });
-    article.is_favorite = newFavoriteState;
+    await store.setArticleFavoriteState(article, newFavoriteState);
     await store.fetchFilterCounts();
   } catch (e) {
     console.error('Error toggling favorite:', e);
@@ -717,29 +708,22 @@ const shouldShowBottomMarkAllRead = computed(() => {
 
 // Mark all currently visible articles as read
 async function markAllVisibleAsRead(): Promise<void> {
-  const articleIds = filteredArticles.value.map((a) => a.id);
+  const articlesToMark = filteredArticles.value;
 
-  if (articleIds.length === 0) {
+  if (articlesToMark.length === 0) {
     window.showToast(t('article.action.noArticlesToMark'), 'info');
     return;
   }
 
   try {
-    await Promise.all(
-      articleIds.map((id) => fetch(`/api/articles/read?id=${id}&read=true`, { method: 'POST' }))
-    );
-
-    // Update local article states
-    filteredArticles.value.forEach((article) => {
-      article.is_read = true;
-    });
+    await Promise.all(articlesToMark.map((article) => store.markArticleReadState(article, true)));
 
     // Refresh counts
     await store.fetchUnreadCounts();
     await store.fetchFilterCounts();
 
     // Show success message with count
-    const message = t('article.action.markedNArticlesAsRead', { count: articleIds.length });
+    const message = t('article.action.markedNArticlesAsRead', { count: articlesToMark.length });
     window.showToast(message, 'success');
   } catch (e) {
     console.error('Error marking visible articles as read:', e);

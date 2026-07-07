@@ -1,7 +1,6 @@
 import { openInBrowser } from '@/utils/browser';
 import { copyArticleLink, copyArticleTitle } from '@/utils/clipboard';
 import { useAppStore } from '@/stores/app';
-import { useMinifluxStore } from '@/stores/miniflux';
 import type { Article } from '@/types/models';
 import type { Composer } from 'vue-i18n';
 
@@ -191,15 +190,9 @@ export function useArticleActions(
   // Mark article as read (handles both local and Miniflux articles)
   async function markArticleAsRead(article: Article, onReadStatusChange?: () => void): Promise<void> {
     if (article.is_read) return;
-    article.is_read = true;
     try {
-      if (store.isMinifluxArticle(article)) {
-        const minifluxStore = useMinifluxStore();
-        await minifluxStore.updateStatus([-article.id], 'read');
-      } else {
-        await fetch(`/api/articles/read?id=${article.id}&read=true`, { method: 'POST' });
-      }
-      if (onReadStatusChange) {
+      const ok = await store.markArticleReadState(article, true);
+      if (ok && onReadStatusChange) {
         onReadStatusChange();
       }
     } catch (e) {
@@ -215,22 +208,13 @@ export function useArticleActions(
   ): Promise<void> {
     if (action === 'toggleRead') {
       const newState = !article.is_read;
-      article.is_read = newState;
       try {
-        if (store.isMinifluxArticle(article)) {
-          const minifluxStore = useMinifluxStore();
-          await minifluxStore.updateStatus([-article.id], newState ? 'read' : 'unread');
-        } else {
-          await fetch(`/api/articles/read?id=${article.id}&read=${newState}`, {
-            method: 'POST',
-          });
-        }
-        if (onReadStatusChange) {
+        const ok = await store.markArticleReadState(article, newState);
+        if (ok && onReadStatusChange) {
           onReadStatusChange();
         }
       } catch (e) {
         console.error('Error toggling read status:', e);
-        article.is_read = !newState;
         window.showToast(t('common.errors.savingSettings'), 'error');
       }
     } else if (action === 'markAboveAsRead' || action === 'markBelowAsRead') {
@@ -304,20 +288,13 @@ export function useArticleActions(
       }
     } else if (action === 'toggleFavorite') {
       const newState = !article.is_favorite;
-      article.is_favorite = newState;
       try {
-        if (store.isMinifluxArticle(article)) {
-          const minifluxStore = useMinifluxStore();
-          await minifluxStore.updateStatus([-article.id], '', newState);
-        } else {
-          await fetch(`/api/articles/favorite?id=${article.id}`, { method: 'POST' });
-        }
-        if (onReadStatusChange) {
+        const ok = await store.setArticleFavoriteState(article, newState);
+        if (ok && onReadStatusChange) {
           onReadStatusChange();
         }
       } catch (e) {
         console.error('Error toggling favorite:', e);
-        article.is_favorite = !newState;
         window.showToast(t('common.errors.savingSettings'), 'error');
       }
     } else if (action === 'toggleReadLater') {

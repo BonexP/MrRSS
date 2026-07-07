@@ -104,8 +104,7 @@ export function useKeyboardShortcuts(callbacks: KeyboardShortcutCallbacks) {
 
     // Mark as read
     if (!article.is_read) {
-      article.is_read = true;
-      fetch(`/api/articles/read?id=${article.id}&read=true`, { method: 'POST' })
+      store.markArticleReadState(article, true)
         .then(() => store.fetchUnreadCounts())
         .catch((e) => console.error('Error marking as read:', e));
     }
@@ -124,12 +123,10 @@ export function useKeyboardShortcuts(callbacks: KeyboardShortcutCallbacks) {
     if (!article) return;
 
     const newState = !article.is_read;
-    article.is_read = newState;
-    fetch(`/api/articles/read?id=${article.id}&read=${newState}`, { method: 'POST' })
+    store.markArticleReadState(article, newState)
       .then(() => store.fetchUnreadCounts())
       .catch((e) => {
         console.error('Error toggling read:', e);
-        article.is_read = !newState;
       });
   }
 
@@ -138,10 +135,8 @@ export function useKeyboardShortcuts(callbacks: KeyboardShortcutCallbacks) {
     if (!article) return;
 
     const newState = !article.is_favorite;
-    article.is_favorite = newState;
-    fetch(`/api/articles/favorite?id=${article.id}`, { method: 'POST' }).catch((e) => {
+    store.setArticleFavoriteState(article, newState).catch((e) => {
       console.error('Error toggling favorite:', e);
-      article.is_favorite = !newState;
     });
   }
 

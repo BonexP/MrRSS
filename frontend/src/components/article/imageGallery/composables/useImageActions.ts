@@ -22,11 +22,8 @@ export function useImageActions(): ImageActionsReturn {
       event.stopPropagation();
     }
     try {
-      const res = await fetch(`/api/articles/favorite?id=${article.id}`, {
-        method: 'POST',
-      });
-      if (res.ok) {
-        article.is_favorite = !article.is_favorite;
+      const ok = await store.setArticleFavoriteState(article, !article.is_favorite);
+      if (ok) {
         // Update filter counts after toggling favorite status
         await store.fetchFilterCounts();
       }
@@ -41,11 +38,8 @@ export function useImageActions(): ImageActionsReturn {
    */
   async function markAsRead(article: Article): Promise<void> {
     try {
-      const res = await fetch(`/api/articles/read?id=${article.id}&read=true`, {
-        method: 'POST',
-      });
-      if (res.ok) {
-        article.is_read = true;
+      const ok = await store.markArticleReadState(article, true);
+      if (ok) {
         // Update unread counts after marking as read
         await store.fetchUnreadCounts();
         await store.fetchFilterCounts();
@@ -61,18 +55,13 @@ export function useImageActions(): ImageActionsReturn {
    */
   async function toggleReadStatus(article: Article): Promise<void> {
     const newState = !article.is_read;
-    article.is_read = newState;
     try {
-      await fetch(`/api/articles/read?id=${article.id}&read=${newState}`, {
-        method: 'POST',
-      });
+      await store.markArticleReadState(article, newState);
       // Update unread counts after toggling read status
       await store.fetchUnreadCounts();
       await store.fetchFilterCounts();
     } catch (e) {
       console.error('Error toggling read status:', e);
-      // Revert the state change on error
-      article.is_read = !newState;
       window.showToast(t('common.errors.savingSettings'), 'error');
     }
   }

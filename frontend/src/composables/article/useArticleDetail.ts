@@ -76,17 +76,11 @@ export function useArticleDetail() {
   // Mark article as read if it's not already read
   async function markAsReadIfNeeded(article: Article) {
     if (!article.is_read) {
-      article.is_read = true;
       try {
-        if (store.isMinifluxArticle(article)) {
-          const minifluxStore = useMinifluxStore();
-          await minifluxStore.updateStatus([-article.id], 'read');
-        } else {
-          await fetch(`/api/articles/read?id=${article.id}&read=true`, {
-            method: 'POST',
-          });
+        const ok = await store.markArticleReadState(article, true);
+        if (ok) {
+          store.fetchUnreadCounts();
         }
-        store.fetchUnreadCounts();
       } catch (e) {
         console.error('Error marking as read:', e);
       }
@@ -208,31 +202,19 @@ export function useArticleDetail() {
     currentArticleId.value = null;
   }
 
-  function toggleRead() {
+  async function toggleRead() {
     if (!article.value) return;
     const newState = !article.value.is_read;
-    article.value.is_read = newState;
-    if (store.isMinifluxArticle(article.value)) {
-      const minifluxStore = useMinifluxStore();
-      const status = newState ? 'read' : 'unread';
-      minifluxStore.updateStatus([-article.value.id], status);
-    } else {
-      fetch(`/api/articles/read?id=${article.value.id}&read=${newState}`, {
-        method: 'POST',
-      });
+    const ok = await store.markArticleReadState(article.value, newState);
+    if (ok) {
+      store.fetchUnreadCounts();
     }
   }
 
-  function toggleFavorite() {
+  async function toggleFavorite() {
     if (!article.value) return;
     const newState = !article.value.is_favorite;
-    article.value.is_favorite = newState;
-    if (store.isMinifluxArticle(article.value)) {
-      const minifluxStore = useMinifluxStore();
-      minifluxStore.updateStatus([-article.value.id], '', newState);
-    } else {
-      fetch(`/api/articles/favorite?id=${article.value.id}`, { method: 'POST' });
-    }
+    await store.setArticleFavoriteState(article.value, newState);
   }
 
   async function toggleReadLater() {
@@ -809,8 +791,10 @@ export function useArticleDetail() {
 
     // Mark as read when rendering content
     if (!article.value.is_read) {
-      article.value.is_read = true;
-      fetch(`/api/articles/read?id=${article.value.id}&read=true`, { method: 'POST' });
+      const ok = await store.markArticleReadState(article.value, true);
+      if (ok) {
+        store.fetchUnreadCounts();
+      }
     }
 
     if (action === 'showContent') {

@@ -219,13 +219,13 @@ async function markAsRead() {
   if (props.article.is_read) return;
 
   try {
-    await fetch(`/api/articles/read?id=${props.article.id}&read=true`, {
-      method: 'POST',
-    });
-    // Emit event to parent to update article state
-    emit('hoverMarkAsRead', props.article.id);
-    await store.fetchUnreadCounts();
-    await store.fetchFilterCounts();
+    const ok = await store.markArticleReadState(props.article, true);
+    if (ok) {
+      // Emit event to parent to update article state
+      emit('hoverMarkAsRead', props.article.id);
+      await store.fetchUnreadCounts();
+      await store.fetchFilterCounts();
+    }
   } catch (e) {
     console.error('Error marking as read on hover:', e);
   }
