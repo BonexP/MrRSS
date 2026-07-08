@@ -4,6 +4,8 @@ import (
 	"log"
 	"net/http"
 	"runtime/debug"
+
+	"MrRSS/internal/logging"
 )
 
 // Recovery returns a middleware that recovers from panics.
@@ -32,6 +34,7 @@ func RecoveryWithConfig(config RecoveryConfig) Middleware {
 			defer func() {
 				if err := recover(); err != nil {
 					// Log the panic
+					logging.WithRequest(r.Context(), logging.Component("http")).Error("panic recovered", "error", err)
 					config.LogFunc("PANIC recovered: %v", err)
 
 					if config.EnableStackTrace {

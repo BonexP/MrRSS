@@ -7,7 +7,6 @@ import (
 	"embed"
 	"flag"
 	"fmt"
-	"io"
 	"io/fs"
 	"log"
 	"net/http"
@@ -22,6 +21,7 @@ import (
 	"MrRSS/internal/database"
 	"MrRSS/internal/feed"
 	handlers "MrRSS/internal/handlers/core"
+	"MrRSS/internal/logging"
 	"MrRSS/internal/network"
 	"MrRSS/internal/routes"
 	"MrRSS/internal/translation"
@@ -61,13 +61,13 @@ func debugLog(format string, args ...interface{}) {
 var frontendFiles embed.FS
 
 type CombinedHandler struct {
-	apiMux     *http.ServeMux
+	apiHandler http.Handler
 	fileServer http.Handler
 }
 
 func (h *CombinedHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(r.URL.Path, "/api/") {
-		h.apiMux.ServeHTTP(w, r)
+		h.apiHandler.ServeHTTP(w, r)
 		return
 	}
 	h.fileServer.ServeHTTP(w, r)
@@ -97,14 +97,8 @@ func main() {
 		logPath = "debug.log"
 	}
 
-	// In server mode, log to both stdout and file
-	f, err := os.OpenFile(logPath, os.O_RDWR|os.O_CREATE|os.O_APPEND, 0666)
-	if err != nil {
-		log.SetOutput(os.Stdout) // Fallback
-	} else {
-		// Note: we don't close f here as it needs to stay open for logging
-		// It will be closed by OS on process exit
-		log.SetOutput(io.MultiWriter(os.Stdout, f))
+	if err := logging.Init(logPath, "info", true); err != nil {
+		log.Printf("Failed to initialize log file: %v", err)
 	}
 
 	log.Println("Starting application in server mode...")
@@ -141,6 +135,9 @@ func main() {
 		log.Fatal(err)
 	}
 	log.Println("Database initialized successfully")
+	if level, err := db.GetSetting("log_level"); err == nil && level != "" {
+		logging.SetLevel(level)
+	}
 
 	// Initialize AI profile provider
 	profileProvider := ai.NewProfileProvider(db)
@@ -163,6 +160,7 @@ func main() {
 	apiMux.HandleFunc("/swagger/*", httpSwagger.Handler(
 		httpSwagger.URL("/docs/SERVER_MODE/swagger.json"),
 	))
+	apiHandler := routes.WrapWithMiddleware(apiMux, routes.ServerConfig())
 
 	// Static Files
 	log.Println("Setting up static files...")
@@ -174,7 +172,7 @@ func main() {
 	fileServer := http.FileServer(http.FS(frontendFS))
 
 	combinedHandler := &CombinedHandler{
-		apiMux:     apiMux,
+		apiHandler: apiHandler,
 		fileServer: fileServer,
 	}
 

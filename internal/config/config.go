@@ -70,6 +70,7 @@ type Defaults struct {
 	LastGlobalRefresh             string `json:"last_global_refresh"`
 	LastNetworkTest               string `json:"last_network_test"`
 	LayoutMode                    string `json:"layout_mode"`
+	LogLevel                      string `json:"log_level"`
 	MaxArticleAgeDays             int    `json:"max_article_age_days"`
 	MaxCacheSizeMb                int    `json:"max_cache_size_mb"`
 	MaxConcurrentRefreshes        string `json:"max_concurrent_refreshes"`
@@ -82,6 +83,7 @@ type Defaults struct {
 	MicrosoftRegion               string `json:"microsoft_region"`
 	MinifluxAPIKey                string `json:"miniflux_api_key"`
 	MinifluxAutoSyncInterval      int    `json:"miniflux_auto_sync_interval"`
+	MinifluxDiagnosticLogging     bool   `json:"miniflux_diagnostic_logging"`
 	MinifluxEnabled               bool   `json:"miniflux_enabled"`
 	MinifluxLastSyncTime          string `json:"miniflux_last_sync_time"`
 	MinifluxServerUrl             string `json:"miniflux_server_url"`
@@ -256,6 +258,8 @@ func GetString(key string) string {
 		return defaults.LastNetworkTest
 	case "layout_mode":
 		return defaults.LayoutMode
+	case "log_level":
+		return defaults.LogLevel
 	case "max_article_age_days":
 		return strconv.Itoa(defaults.MaxArticleAgeDays)
 	case "max_cache_size_mb":
@@ -280,6 +284,8 @@ func GetString(key string) string {
 		return defaults.MinifluxAPIKey
 	case "miniflux_auto_sync_interval":
 		return strconv.Itoa(defaults.MinifluxAutoSyncInterval)
+	case "miniflux_diagnostic_logging":
+		return strconv.FormatBool(defaults.MinifluxDiagnosticLogging)
 	case "miniflux_enabled":
 		return strconv.FormatBool(defaults.MinifluxEnabled)
 	case "miniflux_last_sync_time":

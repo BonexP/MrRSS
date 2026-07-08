@@ -4,6 +4,7 @@ import type { Article, Feed, Tag, UnreadCounts, RefreshProgress, MinifluxEntry }
 import type { FilterCondition } from '@/types/filter';
 import { useSettings } from '@/composables/core/useSettings';
 import { useMinifluxStore } from '@/stores/miniflux';
+import { createLogger } from '@/utils/logger';
 
 export type Filter = 'all' | 'unread' | 'favorites' | 'readLater' | 'imageGallery' | '';
 export type ThemePreference = 'light' | 'dark' | 'auto';
@@ -62,6 +63,7 @@ export interface AppActions {
 export const useAppStore = defineStore('app', () => {
   // Get settings composable once at store initialization
   const { settings: settingsRef } = useSettings();
+  const logger = createLogger('App Store');
 
   // State
   const articles = ref<Article[]>([]);
@@ -150,6 +152,22 @@ export const useAppStore = defineStore('app', () => {
     };
   }
 
+  function minifluxFeedMapping(remoteFeedId: number): { localFeedId: number; mapped: boolean } {
+    const feed = feeds.value.find((f) => f.miniflux_feed_id === remoteFeedId);
+    return {
+      localFeedId: feed?.id ?? -remoteFeedId,
+      mapped: Boolean(feed),
+    };
+  }
+
+  function logMinifluxDiagnostic(message: string, fields: Record<string, unknown>) {
+    if (settingsRef.value.miniflux_diagnostic_logging) {
+      logger.info(message, fields);
+    } else {
+      logger.debug(message, fields);
+    }
+  }
+
   async function markArticleReadState(article: Article, read: boolean): Promise<boolean> {
     const previous = article.is_read;
     article.is_read = read;
@@ -157,10 +175,21 @@ export const useAppStore = defineStore('app', () => {
       if (isMinifluxArticle(article)) {
         const minifluxStore = useMinifluxStore();
         const entryID = article.id < 0 ? -article.id : article.id;
+        const remoteFeedId = getMinifluxFeedRemoteId(article.feed_id);
         const ok = await minifluxStore.updateStatus([entryID], read ? 'read' : 'unread');
         if (!ok) {
           article.is_read = previous;
         }
+        logger.info('markArticleReadState Miniflux result', {
+          article_id: article.id,
+          entry_id: entryID,
+          local_feed_id: article.feed_id,
+          remote_feed_id: remoteFeedId,
+          target_read: read,
+          previous_read: previous,
+          success: ok,
+          rolled_back: !ok,
+        });
         return ok;
       }
 
@@ -173,7 +202,14 @@ export const useAppStore = defineStore('app', () => {
       return res.ok;
     } catch (e) {
       article.is_read = previous;
-      console.error('Error updating read status:', e);
+      logger.error('markArticleReadState error', {
+        article_id: article.id,
+        local_feed_id: article.feed_id,
+        target_read: read,
+        previous_read: previous,
+        rolled_back: true,
+        error: String(e),
+      });
       return false;
     }
   }
@@ -185,10 +221,21 @@ export const useAppStore = defineStore('app', () => {
       if (isMinifluxArticle(article)) {
         const minifluxStore = useMinifluxStore();
         const entryID = article.id < 0 ? -article.id : article.id;
+        const remoteFeedId = getMinifluxFeedRemoteId(article.feed_id);
         const ok = await minifluxStore.updateStatus([entryID], '', favorite);
         if (!ok) {
           article.is_favorite = previous;
         }
+        logger.info('setArticleFavoriteState Miniflux result', {
+          article_id: article.id,
+          entry_id: entryID,
+          local_feed_id: article.feed_id,
+          remote_feed_id: remoteFeedId,
+          target_favorite: favorite,
+          previous_favorite: previous,
+          success: ok,
+          rolled_back: !ok,
+        });
         return ok;
       }
 
@@ -199,7 +246,14 @@ export const useAppStore = defineStore('app', () => {
       return res.ok;
     } catch (e) {
       article.is_favorite = previous;
-      console.error('Error updating favorite status:', e);
+      logger.error('setArticleFavoriteState error', {
+        article_id: article.id,
+        local_feed_id: article.feed_id,
+        target_favorite: favorite,
+        previous_favorite: previous,
+        rolled_back: true,
+        error: String(e),
+      });
       return false;
     }
   }
@@ -230,7 +284,11 @@ export const useAppStore = defineStore('app', () => {
       // For Miniflux feeds, reset filter to 'all' since entries are fetched live
       // and don't support all local filter states (unread, favorites, etc.)
       if (isMinifluxFeedId(feedId)) {
-        console.log('[App Store] setFeed: Miniflux feed %d, resetting filter to all', feedId);
+        logger.info('setFeed Miniflux selected', {
+          local_feed_id: feedId,
+          remote_feed_id: getMinifluxFeedRemoteId(feedId),
+          previous_filter: currentFilter.value,
+        });
         currentFilter.value = 'all';
       }
       currentFeedId.value = feedId;
@@ -304,20 +362,40 @@ export const useAppStore = defineStore('app', () => {
         const result = await minifluxStore.fetchEntries(filter as any);
         if (result) {
           const converted = result.entries.map(convertMinifluxEntryToArticle);
+          const readCount = converted.filter((article) => article.is_read).length;
+          const unreadCount = converted.filter((article) => !article.is_read).length;
           if (append) {
             articles.value = [...articles.value, ...converted];
           } else {
             articles.value = converted;
           }
           hasMore.value = result.entries.length >= limit;
-          console.log('[App Store] fetchArticles: Miniflux feed %d, %d articles (total=%d)',
-            realFeedId, converted.length, result.total);
+          logMinifluxDiagnostic('fetchArticles Miniflux completed', {
+            local_feed_id: currentFeedId.value,
+            remote_feed_id: realFeedId,
+            filter: currentFilter.value,
+            limit,
+            offset: (page.value - 1) * limit,
+            entry_count: converted.length,
+            total: result.total,
+            read_count: readCount,
+            unread_count: unreadCount,
+            append,
+          });
         } else {
-          console.error('[App Store] fetchArticles: Miniflux feed %d returned null', realFeedId);
+          logger.error('fetchArticles Miniflux returned null', {
+            local_feed_id: currentFeedId.value,
+            remote_feed_id: realFeedId,
+            filter: currentFilter.value,
+          });
           window.showToast('Failed to fetch Miniflux articles', 'error');
         }
       } catch (e) {
-        console.error('[App Store] Error fetching Miniflux articles:', e);
+        logger.error('fetchArticles Miniflux error', {
+          local_feed_id: currentFeedId.value,
+          filter: currentFilter.value,
+          error: String(e),
+        });
         window.showToast('Error fetching Miniflux articles', 'error');
       } finally {
         isLoading.value = false;
@@ -410,6 +488,7 @@ export const useAppStore = defineStore('app', () => {
       let minifluxUnreadTotal = 0;
       let localMinifluxUnreadTotal = 0;
       let mergedMinifluxCounters = false;
+      const unmappedRemoteFeedIds: number[] = [];
 
       for (const feed of feeds.value) {
         if (isMinifluxFeedId(feed.id)) {
@@ -432,25 +511,43 @@ export const useAppStore = defineStore('app', () => {
           for (const [strId, count] of Object.entries(counters.unreads)) {
             const mfId = parseInt(strId, 10);
             if (!isNaN(mfId)) {
-              const localFeedId = getLocalFeedIdForMinifluxRemoteId(mfId);
-              feedCounts[localFeedId] = count;
+              const mapping = minifluxFeedMapping(mfId);
+              feedCounts[mapping.localFeedId] = count;
               minifluxUnreadTotal += count;
               merged++;
+              if (!mapping.mapped) {
+                unmappedRemoteFeedIds.push(mfId);
+              }
             }
           }
-          console.log('[App Store] fetchUnreadCounts: merged %d Miniflux feed counters', merged);
+          logMinifluxDiagnostic('fetchUnreadCounts merged Miniflux counters', {
+            local_total_before_merge: data.total || 0,
+            local_miniflux_unread_total: localMinifluxUnreadTotal,
+            remote_miniflux_unread_total: minifluxUnreadTotal,
+            merged_feed_count: merged,
+            unmapped_remote_feed_ids: unmappedRemoteFeedIds,
+          });
         }
       } catch (e) {
-        console.error('[App Store] Error fetching Miniflux counters:', e);
+        logger.error('fetchUnreadCounts Miniflux counters error', { error: String(e) });
       }
 
+      const mergedTotal = mergedMinifluxCounters
+        ? Math.max(0, (data.total || 0) - localMinifluxUnreadTotal + minifluxUnreadTotal)
+        : data.total || 0;
       unreadCounts.value = {
-        total: mergedMinifluxCounters
-          ? Math.max(0, (data.total || 0) - localMinifluxUnreadTotal + minifluxUnreadTotal)
-          : data.total || 0,
+        total: mergedTotal,
         feedCounts,
       };
-    } catch {
+      logMinifluxDiagnostic('fetchUnreadCounts completed', {
+        local_total_before_merge: data.total || 0,
+        merged_total: mergedTotal,
+        merged_miniflux_counters: mergedMinifluxCounters,
+        local_miniflux_unread_total: localMinifluxUnreadTotal,
+        remote_miniflux_unread_total: minifluxUnreadTotal,
+      });
+    } catch (e) {
+      logger.error('fetchUnreadCounts error', { error: String(e) });
       unreadCounts.value = { total: 0, feedCounts: {} };
     }
   }
@@ -485,6 +582,13 @@ export const useAppStore = defineStore('app', () => {
         const counters = await minifluxStore.fetchCounters();
         if (counters?.unreads) {
           const mergedUnread = { ...filterCounts.value.unread };
+          const beforeMinifluxUnreadTotal = Object.entries(mergedUnread).reduce((sum, [feedId, count]) => {
+            const id = Number(feedId);
+            return isMinifluxFeedId(id) ? sum + Number(count || 0) : sum;
+          }, 0);
+          let remoteMinifluxUnreadTotal = 0;
+          let merged = 0;
+          const unmappedRemoteFeedIds: number[] = [];
           for (const feed of feeds.value) {
             if (isMinifluxFeedId(feed.id)) {
               mergedUnread[feed.id] = 0;
@@ -493,16 +597,28 @@ export const useAppStore = defineStore('app', () => {
           for (const [strId, count] of Object.entries(counters.unreads)) {
             const mfId = parseInt(strId, 10);
             if (!isNaN(mfId)) {
-              mergedUnread[getLocalFeedIdForMinifluxRemoteId(mfId)] = count;
+              const mapping = minifluxFeedMapping(mfId);
+              mergedUnread[mapping.localFeedId] = count;
+              remoteMinifluxUnreadTotal += count;
+              merged++;
+              if (!mapping.mapped) {
+                unmappedRemoteFeedIds.push(mfId);
+              }
             }
           }
           filterCounts.value = {
             ...filterCounts.value,
             unread: mergedUnread,
           };
+          logMinifluxDiagnostic('fetchFilterCounts merged Miniflux unread counters', {
+            before_miniflux_unread_total: beforeMinifluxUnreadTotal,
+            remote_miniflux_unread_total: remoteMinifluxUnreadTotal,
+            merged_feed_count: merged,
+            unmapped_remote_feed_ids: unmappedRemoteFeedIds,
+          });
         }
       } catch (e) {
-        console.error('[App Store] Error merging Miniflux filter counts:', e);
+        logger.error('fetchFilterCounts Miniflux merge error', { error: String(e) });
       }
     } catch (e) {
       console.error('[App Store] Fetch filter counts error:', e);
@@ -642,12 +758,15 @@ export const useAppStore = defineStore('app', () => {
       try {
         const syncRes = await fetch('/api/miniflux/sync', { method: 'POST' });
         if (syncRes.ok) {
-          console.log('[App Store] refreshFeeds: Miniflux sync triggered');
+          logger.info('refreshFeeds Miniflux sync triggered');
         } else {
-          console.error('[App Store] refreshFeeds: Miniflux sync failed:', syncRes.status, syncRes.statusText);
+          logger.error('refreshFeeds Miniflux sync failed', {
+            status: syncRes.status,
+            status_text: syncRes.statusText,
+          });
         }
       } catch (e) {
-        console.error('[App Store] refreshFeeds: Miniflux sync error:', e);
+        logger.error('refreshFeeds Miniflux sync error', { error: String(e) });
       }
 
       // Wait a moment to check if refresh is actually running
@@ -847,7 +966,7 @@ export const useAppStore = defineStore('app', () => {
       clearInterval(minifluxPollInterval);
     }
 
-    console.log('[App Store] startMinifluxStatusPolling: polling every 60s');
+    logger.info('startMinifluxStatusPolling started', { interval_seconds: 60 });
 
     // Periodically refresh Miniflux feeds and counters
     minifluxPollInterval = setInterval(async () => {
@@ -859,7 +978,7 @@ export const useAppStore = defineStore('app', () => {
         await fetchFeeds();
         await fetchUnreadCounts();
       } catch (e) {
-        console.error('[App Store] startMinifluxStatusPolling: error:', e);
+        logger.error('startMinifluxStatusPolling error', { error: String(e) });
       }
     }, 60000); // Refresh every 60 seconds
   }
@@ -868,7 +987,7 @@ export const useAppStore = defineStore('app', () => {
     if (minifluxPollInterval) {
       clearInterval(minifluxPollInterval);
       minifluxPollInterval = null;
-      console.log('[App Store] stopMinifluxStatusPolling: stopped');
+      logger.info('stopMinifluxStatusPolling stopped');
     }
   }
 

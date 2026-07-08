@@ -8,6 +8,7 @@ import (
 
 	"MrRSS/internal/handlers/core"
 	"MrRSS/internal/handlers/response"
+	"MrRSS/internal/logging"
 )
 
 // safeGetEncryptedSetting safely retrieves an encrypted setting, returning empty string on error.
@@ -78,6 +79,9 @@ func HandleSettings(h *core.Handler, w http.ResponseWriter, r *http.Request) {
 			log.Printf("Failed to save settings: %v", err)
 			response.Error(w, err, http.StatusInternalServerError)
 			return
+		}
+		if level, ok := req["log_level"]; ok {
+			logging.SetLevel(level)
 		}
 
 		// Cleanup Miniflux data after successful disable

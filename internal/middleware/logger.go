@@ -2,8 +2,11 @@ package middleware
 
 import (
 	"log"
+	"log/slog"
 	"net/http"
 	"time"
+
+	"MrRSS/internal/logging"
 )
 
 // responseWriter wraps http.ResponseWriter to capture the status code.
@@ -42,12 +45,12 @@ func Logger() Middleware {
 			next.ServeHTTP(rw, r)
 
 			duration := time.Since(start)
-			log.Printf("[%s] %s %s %d %v",
-				r.Method,
-				r.URL.Path,
-				r.RemoteAddr,
-				rw.statusCode,
-				duration,
+			logging.WithRequest(r.Context(), logging.Component("http")).InfoContext(r.Context(), "request completed",
+				"method", r.Method,
+				"path", r.URL.Path,
+				"status", rw.statusCode,
+				"duration_ms", duration.Milliseconds(),
+				"remote_addr", r.RemoteAddr,
 			)
 		})
 	}
@@ -59,6 +62,8 @@ type LoggerConfig struct {
 	SkipPaths []string
 	// LogFunc is a custom log function. Defaults to log.Printf.
 	LogFunc func(format string, v ...interface{})
+	// StructuredLogFunc is used when callers want structured request fields.
+	StructuredLogFunc func(r *http.Request, status int, duration time.Duration)
 }
 
 func LoggerWithConfig(config LoggerConfig) Middleware {
@@ -85,13 +90,42 @@ func LoggerWithConfig(config LoggerConfig) Middleware {
 			next.ServeHTTP(rw, r)
 
 			duration := time.Since(start)
-			config.LogFunc("[%s] %s %s %d %v",
-				r.Method,
-				r.URL.Path,
-				r.RemoteAddr,
-				rw.statusCode,
-				duration,
-			)
+			if config.StructuredLogFunc != nil {
+				config.StructuredLogFunc(r, rw.statusCode, duration)
+			} else {
+				config.LogFunc("[%s] %s %s %d %v",
+					r.Method,
+					r.URL.Path,
+					r.RemoteAddr,
+					rw.statusCode,
+					duration,
+				)
+			}
 		})
 	}
+}
+
+// RequestID attaches a request ID to every request and echoes it to the response.
+func RequestID() Middleware {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			requestID := logging.SanitizeRequestID(r.Header.Get(logging.RequestIDHeader))
+			if requestID == "" {
+				requestID = logging.NewRequestID()
+			}
+			w.Header().Set(logging.RequestIDHeader, requestID)
+			next.ServeHTTP(w, r.WithContext(logging.WithRequestID(r.Context(), requestID)))
+		})
+	}
+}
+
+func DefaultStructuredRequestLog(r *http.Request, status int, duration time.Duration) {
+	attrs := []any{
+		slog.String("method", r.Method),
+		slog.String("path", r.URL.Path),
+		slog.Int("status", status),
+		slog.Int64("duration_ms", duration.Milliseconds()),
+		slog.String("remote_addr", r.RemoteAddr),
+	}
+	logging.WithRequest(r.Context(), logging.Component("http")).Info("request completed", attrs...)
 }

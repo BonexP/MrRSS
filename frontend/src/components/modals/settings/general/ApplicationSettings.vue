@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
-import { PhPalette, PhMoon, PhTranslate, PhPower, PhArchiveTray } from '@phosphor-icons/vue';
+import { PhArchiveTray, PhBug, PhListChecks, PhMoon, PhPalette, PhPower, PhTranslate } from '@phosphor-icons/vue';
 import { SettingGroup, SettingWithToggle, SettingWithSelect } from '@/components/settings';
 import type { SettingsData } from '@/types/settings';
 
@@ -67,6 +67,29 @@ function updateSetting(key: keyof SettingsData, value: any) {
       ]"
       width="md"
       @update:model-value="updateSetting('language', $event)"
+    />
+
+    <SettingWithSelect
+      :icon="PhListChecks"
+      :title="t('setting.general.logLevel')"
+      :description="t('setting.general.logLevelDesc')"
+      :model-value="settings.log_level"
+      :options="[
+        { value: 'debug', label: t('setting.general.logLevelDebug') },
+        { value: 'info', label: t('setting.general.logLevelInfo') },
+        { value: 'warn', label: t('setting.general.logLevelWarn') },
+        { value: 'error', label: t('setting.general.logLevelError') },
+      ]"
+      width="md"
+      @update:model-value="updateSetting('log_level', $event)"
+    />
+
+    <SettingWithToggle
+      :icon="PhBug"
+      :title="t('setting.general.minifluxDiagnosticLogging')"
+      :description="t('setting.general.minifluxDiagnosticLoggingDesc')"
+      :model-value="settings.miniflux_diagnostic_logging"
+      @update:model-value="updateSetting('miniflux_diagnostic_logging', $event)"
     />
   </SettingGroup>
 </template>

@@ -11,6 +11,7 @@ import (
 
 	"MrRSS/internal/handlers/core"
 	"MrRSS/internal/handlers/response"
+	"MrRSS/internal/logging"
 	"MrRSS/internal/miniflux"
 )
 
@@ -31,6 +32,51 @@ func getMinifluxClient(h *core.Handler) (*miniflux.Client, error) {
 func checkMinifluxEnabled(h *core.Handler) bool {
 	enabled, _ := h.DB.GetSetting("miniflux_enabled")
 	return enabled == "true"
+}
+
+func isDiagnosticLoggingEnabled(h *core.Handler) bool {
+	enabled, _ := h.DB.GetSetting("miniflux_diagnostic_logging")
+	return enabled == "true"
+}
+
+func minifluxHandlerLogger(r *http.Request) *slogLogger {
+	return &slogLogger{ctx: r.Context()}
+}
+
+type slogLogger struct {
+	ctx context.Context
+}
+
+func (l *slogLogger) Info(msg string, args ...any) {
+	logging.WithRequest(l.ctx, logging.Component("miniflux")).InfoContext(l.ctx, msg, args...)
+}
+
+func (l *slogLogger) Debug(msg string, args ...any) {
+	logging.WithRequest(l.ctx, logging.Component("miniflux")).DebugContext(l.ctx, msg, args...)
+}
+
+func (l *slogLogger) Error(msg string, args ...any) {
+	logging.WithRequest(l.ctx, logging.Component("miniflux")).ErrorContext(l.ctx, msg, args...)
+}
+
+func countEntriesByStatus(entries []miniflux.Entry) (read, unread int) {
+	for _, entry := range entries {
+		switch entry.Status {
+		case "read":
+			read++
+		case "unread":
+			unread++
+		}
+	}
+	return read, unread
+}
+
+func counterKeys(counters map[string]int) []string {
+	keys := make([]string, 0, len(counters))
+	for key := range counters {
+		keys = append(keys, key)
+	}
+	return keys
 }
 
 // HandleFeeds proxies Miniflux feeds list
@@ -89,6 +135,8 @@ func HandleCategories(h *core.Handler, w http.ResponseWriter, r *http.Request) {
 
 // HandleCounters proxies Miniflux unread/read counters
 func HandleCounters(h *core.Handler, w http.ResponseWriter, r *http.Request) {
+	logger := minifluxHandlerLogger(r)
+	start := time.Now()
 	if r.Method != http.MethodGet {
 		response.Error(w, nil, http.StatusMethodNotAllowed)
 		return
@@ -106,16 +154,34 @@ func HandleCounters(h *core.Handler, w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	counters, err := client.GetCounters(ctx)
 	if err != nil {
-		miniflux.Logger.Printf("[Miniflux Handler] HandleCounters failed: %v", err)
+		logger.Error("counters failed",
+			"operation", "counters",
+			"duration_ms", time.Since(start).Milliseconds(),
+			"error", err,
+		)
 		response.Error(w, err, http.StatusInternalServerError)
 		return
 	}
-	miniflux.Logger.Printf("[Miniflux Handler] HandleCounters: unreads=%d, reads=%d", len(counters.Unreads), len(counters.Reads))
+	logger.Info("counters completed",
+		"operation", "counters",
+		"unread_feed_count", len(counters.Unreads),
+		"read_feed_count", len(counters.Reads),
+		"duration_ms", time.Since(start).Milliseconds(),
+	)
+	if isDiagnosticLoggingEnabled(h) {
+		logger.Debug("counters diagnostic",
+			"operation", "counters",
+			"unread_feed_ids", counterKeys(counters.Unreads),
+			"read_feed_ids", counterKeys(counters.Reads),
+		)
+	}
 	response.JSON(w, counters)
 }
 
 // HandleArticles proxies Miniflux articles list
 func HandleArticles(h *core.Handler, w http.ResponseWriter, r *http.Request) {
+	logger := minifluxHandlerLogger(r)
+	start := time.Now()
 	if r.Method != http.MethodGet {
 		response.Error(w, nil, http.StatusMethodNotAllowed)
 		return
@@ -179,11 +245,37 @@ func HandleArticles(h *core.Handler, w http.ResponseWriter, r *http.Request) {
 		result, err = client.GetEntries(ctx, filter)
 	}
 	if err != nil {
-		miniflux.Logger.Printf("[Miniflux Handler] HandleArticles failed (%s): %v", endpoint, err)
+		logger.Error("articles failed",
+			"operation", "articles",
+			"endpoint", endpoint,
+			"remote_feed_id", filter.FeedID,
+			"category_id", filter.CategoryID,
+			"status_filter", filter.Status,
+			"starred_filter", filter.Starred != nil && *filter.Starred,
+			"limit", filter.Limit,
+			"offset", filter.Offset,
+			"duration_ms", time.Since(start).Milliseconds(),
+			"error", err,
+		)
 		response.Error(w, err, http.StatusInternalServerError)
 		return
 	}
-	miniflux.Logger.Printf("[Miniflux Handler] HandleArticles (%s): %d entries (total=%d)", endpoint, len(result.Entries), result.Total)
+	readCount, unreadCount := countEntriesByStatus(result.Entries)
+	logger.Info("articles completed",
+		"operation", "articles",
+		"endpoint", endpoint,
+		"remote_feed_id", filter.FeedID,
+		"category_id", filter.CategoryID,
+		"status_filter", filter.Status,
+		"starred_filter", filter.Starred != nil && *filter.Starred,
+		"limit", filter.Limit,
+		"offset", filter.Offset,
+		"entry_count", len(result.Entries),
+		"total", result.Total,
+		"read_count", readCount,
+		"unread_count", unreadCount,
+		"duration_ms", time.Since(start).Milliseconds(),
+	)
 	response.JSON(w, result)
 }
 
@@ -224,6 +316,8 @@ func HandleArticle(h *core.Handler, w http.ResponseWriter, r *http.Request) {
 
 // HandleUpdateStatus updates article status (read/unread/star)
 func HandleUpdateStatus(h *core.Handler, w http.ResponseWriter, r *http.Request) {
+	logger := minifluxHandlerLogger(r)
+	start := time.Now()
 	if r.Method != http.MethodPost {
 		response.Error(w, nil, http.StatusMethodNotAllowed)
 		return
@@ -251,16 +345,33 @@ func HandleUpdateStatus(h *core.Handler, w http.ResponseWriter, r *http.Request)
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 	if err := client.UpdateEntries(ctx, req.EntryIDs, req.Status, req.Starred); err != nil {
-		miniflux.Logger.Printf("[Miniflux Handler] HandleUpdateStatus failed: %v", err)
+		logger.Error("status update failed",
+			"operation", "update_status",
+			"entry_count", len(req.EntryIDs),
+			"entry_ids", req.EntryIDs,
+			"status", req.Status,
+			"starred", req.Starred,
+			"duration_ms", time.Since(start).Milliseconds(),
+			"error", err,
+		)
 		response.Error(w, err, http.StatusInternalServerError)
 		return
 	}
-	miniflux.Logger.Printf("[Miniflux Handler] HandleUpdateStatus: %d entries -> status=%s, starred=%v", len(req.EntryIDs), req.Status, req.Starred)
+	logger.Info("status update completed",
+		"operation", "update_status",
+		"entry_count", len(req.EntryIDs),
+		"entry_ids", req.EntryIDs,
+		"status", req.Status,
+		"starred", req.Starred,
+		"duration_ms", time.Since(start).Milliseconds(),
+	)
 	response.JSON(w, map[string]bool{"success": true})
 }
 
 // HandleMarkFeedRead marks all entries in a feed as read
 func HandleMarkFeedRead(h *core.Handler, w http.ResponseWriter, r *http.Request) {
+	logger := minifluxHandlerLogger(r)
+	start := time.Now()
 	if r.Method != http.MethodPost {
 		response.Error(w, nil, http.StatusMethodNotAllowed)
 		return
@@ -285,11 +396,20 @@ func HandleMarkFeedRead(h *core.Handler, w http.ResponseWriter, r *http.Request)
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 	if err := client.MarkFeedAsRead(ctx, id); err != nil {
-		miniflux.Logger.Printf("[Miniflux Handler] HandleMarkFeedRead failed (id=%d): %v", id, err)
+		logger.Error("mark feed read failed",
+			"operation", "mark_feed_read",
+			"remote_feed_id", id,
+			"duration_ms", time.Since(start).Milliseconds(),
+			"error", err,
+		)
 		response.Error(w, err, http.StatusInternalServerError)
 		return
 	}
-	miniflux.Logger.Printf("[Miniflux Handler] HandleMarkFeedRead (id=%d)", id)
+	logger.Info("mark feed read completed",
+		"operation", "mark_feed_read",
+		"remote_feed_id", id,
+		"duration_ms", time.Since(start).Milliseconds(),
+	)
 	response.JSON(w, map[string]bool{"success": true})
 }
 

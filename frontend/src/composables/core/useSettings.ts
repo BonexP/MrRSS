@@ -5,6 +5,7 @@ import { ref, type Ref, onMounted, onUnmounted } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { SettingsData } from '@/types/settings';
 import type { ThemePreference } from '@/stores/app';
+import { setLogLevel } from '@/utils/logger';
 import { generateInitialSettings, parseSettingsData } from './useSettings.generated';
 
 export function useSettings() {
@@ -23,6 +24,7 @@ export function useSettings() {
 
       // Use generated helper to parse settings (alphabetically sorted)
       settings.value = parseSettingsData(data);
+      setLogLevel(settings.value.log_level);
 
       return settings.value;
     } catch (e) {
@@ -45,6 +47,7 @@ export function useSettings() {
     if (data.theme) {
       setTheme(data.theme as ThemePreference);
     }
+    setLogLevel(data.log_level);
 
     // Initialize shortcuts in store
     if (data.shortcuts) {

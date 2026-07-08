@@ -24,6 +24,7 @@ import (
 	"MrRSS/internal/database"
 	"MrRSS/internal/feed"
 	handlers "MrRSS/internal/handlers/core"
+	"MrRSS/internal/logging"
 	"MrRSS/internal/monitor"
 	"MrRSS/internal/network"
 	"MrRSS/internal/routes"
@@ -70,13 +71,13 @@ type windowState struct {
 }
 
 type CombinedHandler struct {
-	apiMux     *http.ServeMux
+	apiHandler http.Handler
 	fileServer http.Handler
 }
 
 func (h *CombinedHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(r.URL.Path, "/api/") {
-		h.apiMux.ServeHTTP(w, r)
+		h.apiHandler.ServeHTTP(w, r)
 		return
 	}
 	h.fileServer.ServeHTTP(w, r)
@@ -105,16 +106,8 @@ func main() {
 		logPath = "debug.log"
 	}
 
-	// Clear previous log by opening in truncate mode
-	f, err := os.OpenFile(logPath, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0666)
-	if err != nil {
-		log.Printf("Failed to open log file: %v", err)
-		// Fallback to stdout
-		f = nil
-	}
-	if f != nil {
-		defer f.Close()
-		log.SetOutput(f)
+	if err := logging.Init(logPath, "info", false); err != nil {
+		log.Printf("Failed to initialize log file: %v", err)
 	}
 
 	log.Println("Starting application...")
@@ -151,6 +144,9 @@ func main() {
 		log.Fatal(err)
 	}
 	log.Println("Database initialized successfully")
+	if level, err := db.GetSetting("log_level"); err == nil && level != "" {
+		logging.SetLevel(level)
+	}
 
 	// Initialize AI profile provider
 	profileProvider := ai.NewProfileProvider(db)
@@ -167,6 +163,7 @@ func main() {
 	log.Println("Setting up API routes...")
 	apiMux := http.NewServeMux()
 	routes.RegisterAPIRoutes(apiMux, h)
+	apiHandler := routes.WrapWithMiddleware(apiMux, routes.DefaultConfig())
 
 	// Static Files
 	log.Println("Setting up static files...")
@@ -178,7 +175,7 @@ func main() {
 	fileServer := http.FileServer(http.FS(frontendFS))
 
 	combinedHandler := &CombinedHandler{
-		apiMux:     apiMux,
+		apiHandler: apiHandler,
 		fileServer: fileServer,
 	}
 

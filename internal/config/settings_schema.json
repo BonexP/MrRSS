@@ -25,6 +25,20 @@
       "encrypted": false,
       "frontend_key": "language"
     },
+    "log_level": {
+      "type": "string",
+      "default": "info",
+      "category": "general",
+      "encrypted": false,
+      "frontend_key": "logLevel"
+    },
+    "miniflux_diagnostic_logging": {
+      "type": "bool",
+      "default": false,
+      "category": "general",
+      "encrypted": false,
+      "frontend_key": "minifluxDiagnosticLogging"
+    },
     "theme": {
       "type": "string",
       "default": "auto",

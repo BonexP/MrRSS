@@ -6,6 +6,7 @@ import (
 	"MrRSS/internal/handlers/core"
 	customcss "MrRSS/internal/handlers/custom_css"
 	freshrssHandler "MrRSS/internal/handlers/freshrss"
+	logs "MrRSS/internal/handlers/logs"
 	media "MrRSS/internal/handlers/media"
 	minifluxHandler "MrRSS/internal/handlers/miniflux"
 	networkhandlers "MrRSS/internal/handlers/network"
@@ -54,6 +55,9 @@ func registerOtherRoutes(mux *http.ServeMux, h *core.Handler) {
 	// Network
 	mux.HandleFunc("/api/network/detect", func(w http.ResponseWriter, r *http.Request) { networkhandlers.HandleDetectNetwork(h, w, r) })
 	mux.HandleFunc("/api/network/info", func(w http.ResponseWriter, r *http.Request) { networkhandlers.HandleGetNetworkInfo(h, w, r) })
+
+	// Logs
+	mux.HandleFunc("/api/logs/frontend", func(w http.ResponseWriter, r *http.Request) { logs.HandleFrontendLog(h, w, r) })
 
 	// Browser
 	mux.HandleFunc("/api/browser/open", func(w http.ResponseWriter, r *http.Request) { browser.HandleOpenURL(h, w, r) })

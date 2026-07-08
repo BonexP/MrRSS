@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"MrRSS/internal/logging"
 )
 
 // Client is a Miniflux REST API v1 client
@@ -44,22 +46,49 @@ func (c *Client) newRequest(ctx context.Context, method, path string, body io.Re
 	}
 	req.Header.Set("X-Auth-Token", c.apiKey)
 	req.Header.Set("Content-Type", "application/json")
+	if requestID := logging.RequestIDFromContext(ctx); requestID != "" {
+		req.Header.Set(logging.RequestIDHeader, requestID)
+	}
 	return req, nil
 }
 
 func (c *Client) do(req *http.Request, result interface{}) error {
+	start := time.Now()
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
+		logError(req.Context(), "remote request failed",
+			"operation", "remote_request",
+			"method", req.Method,
+			"path", req.URL.EscapedPath(),
+			"duration_ms", time.Since(start).Milliseconds(),
+			"error", err,
+		)
 		return fmt.Errorf("request failed: %w", err)
 	}
 	defer resp.Body.Close()
+	duration := time.Since(start)
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
+		logError(req.Context(), "remote response read failed",
+			"operation", "remote_request",
+			"method", req.Method,
+			"path", req.URL.EscapedPath(),
+			"status", resp.StatusCode,
+			"duration_ms", duration.Milliseconds(),
+			"error", err,
+		)
 		return fmt.Errorf("read response failed: %w", err)
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		logError(req.Context(), "remote request returned error",
+			"operation", "remote_request",
+			"method", req.Method,
+			"path", req.URL.EscapedPath(),
+			"status", resp.StatusCode,
+			"duration_ms", duration.Milliseconds(),
+		)
 		var errResp ErrorResponse
 		if json.Unmarshal(body, &errResp) == nil && errResp.ErrorMessage != "" {
 			return fmt.Errorf("Miniflux API error (status %d): %s", resp.StatusCode, errResp.ErrorMessage)
@@ -69,26 +98,65 @@ func (c *Client) do(req *http.Request, result interface{}) error {
 
 	if result != nil {
 		if err := json.Unmarshal(body, result); err != nil {
+			logError(req.Context(), "remote response parse failed",
+				"operation", "remote_request",
+				"method", req.Method,
+				"path", req.URL.EscapedPath(),
+				"status", resp.StatusCode,
+				"duration_ms", duration.Milliseconds(),
+				"error", err,
+			)
 			return fmt.Errorf("parse response failed: %w", err)
 		}
 	}
 
+	logDebug(req.Context(), "remote request completed",
+		"operation", "remote_request",
+		"method", req.Method,
+		"path", req.URL.EscapedPath(),
+		"status", resp.StatusCode,
+		"duration_ms", duration.Milliseconds(),
+	)
 	return nil
 }
 
 func (c *Client) doRaw(req *http.Request) ([]byte, error) {
+	start := time.Now()
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
+		logError(req.Context(), "remote raw request failed",
+			"operation", "remote_request",
+			"method", req.Method,
+			"path", req.URL.EscapedPath(),
+			"duration_ms", time.Since(start).Milliseconds(),
+			"error", err,
+		)
 		return nil, fmt.Errorf("request failed: %w", err)
 	}
 	defer resp.Body.Close()
+	duration := time.Since(start)
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
+		logError(req.Context(), "remote raw response read failed",
+			"operation", "remote_request",
+			"method", req.Method,
+			"path", req.URL.EscapedPath(),
+			"status", resp.StatusCode,
+			"duration_ms", duration.Milliseconds(),
+			"error", err,
+		)
 		return nil, fmt.Errorf("read response failed: %w", err)
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		logError(req.Context(), "remote raw request returned error",
+			"operation", "remote_request",
+			"method", req.Method,
+			"path", req.URL.EscapedPath(),
+			"status", resp.StatusCode,
+			"duration_ms", duration.Milliseconds(),
+		)
 		var errResp ErrorResponse
 		if json.Unmarshal(body, &errResp) == nil && errResp.ErrorMessage != "" {
 			return nil, fmt.Errorf("Miniflux API error (status %d): %s", resp.StatusCode, errResp.ErrorMessage)
@@ -96,6 +164,13 @@ func (c *Client) doRaw(req *http.Request) ([]byte, error) {
 		return nil, fmt.Errorf("Miniflux API error (status %d): %s", resp.StatusCode, string(body))
 	}
 
+	logDebug(req.Context(), "remote raw request completed",
+		"operation", "remote_request",
+		"method", req.Method,
+		"path", req.URL.EscapedPath(),
+		"status", resp.StatusCode,
+		"duration_ms", duration.Milliseconds(),
+	)
 	return body, nil
 }
 

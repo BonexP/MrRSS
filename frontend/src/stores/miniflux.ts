@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
 import type { MinifluxFeed, MinifluxCategory, MinifluxEntry, MinifluxEntriesResponse, MinifluxCounters } from '@/types/models';
+import { createLogger, fetchWithRequestId } from '@/utils/logger';
 
 export interface MinifluxArticleFilter {
   feed_id?: number;
@@ -13,6 +14,7 @@ export interface MinifluxArticleFilter {
 }
 
 export const useMinifluxStore = defineStore('miniflux', () => {
+  const logger = createLogger('Miniflux Store');
   const feeds = ref<MinifluxFeed[]>([]);
   const categories = ref<MinifluxCategory[]>([]);
   const counters = ref<MinifluxCounters>({ reads: {}, unreads: {} });
@@ -22,66 +24,78 @@ export const useMinifluxStore = defineStore('miniflux', () => {
   const isEnabled = ref(false);
 
   async function fetchFeeds(): Promise<MinifluxFeed[]> {
+    let requestID = '';
     try {
-      const res = await fetch('/api/miniflux/feeds');
+      const result = await fetchWithRequestId('/api/miniflux/feeds');
+      const res = result.response;
+      requestID = result.requestID;
       if (!res.ok) {
         if (res.status === 400) {
-          console.log('[Miniflux Store] fetchFeeds: Miniflux not enabled (400)');
+          logger.info('fetchFeeds not enabled', { status: res.status }, requestID);
           isEnabled.value = false;
         } else {
-          console.error('[Miniflux Store] fetchFeeds failed:', res.status, res.statusText);
+          logger.error('fetchFeeds failed', { status: res.status, status_text: res.statusText }, requestID);
         }
         return [];
       }
       const data: MinifluxFeed[] = await res.json();
       feeds.value = data;
       isEnabled.value = true;
-      console.log('[Miniflux Store] fetchFeeds:', data.length, 'feeds');
+      logger.info('fetchFeeds completed', { feed_count: data.length }, requestID);
       return data;
     } catch (e) {
-      console.error('[Miniflux Store] fetchFeeds error:', e);
+      logger.error('fetchFeeds error', { error: String(e) }, requestID);
       return [];
     }
   }
 
   async function fetchCategories(): Promise<MinifluxCategory[]> {
+    let requestID = '';
     try {
-      const res = await fetch('/api/miniflux/categories');
+      const result = await fetchWithRequestId('/api/miniflux/categories');
+      const res = result.response;
+      requestID = result.requestID;
       if (!res.ok) {
-        console.error('[Miniflux Store] fetchCategories failed:', res.status, res.statusText);
+        logger.error('fetchCategories failed', { status: res.status, status_text: res.statusText }, requestID);
         return [];
       }
       const data: MinifluxCategory[] = await res.json();
       categories.value = data;
-      console.log('[Miniflux Store] fetchCategories:', data.length, 'categories');
+      logger.info('fetchCategories completed', { category_count: data.length }, requestID);
       return data;
     } catch (e) {
-      console.error('[Miniflux Store] fetchCategories error:', e);
+      logger.error('fetchCategories error', { error: String(e) }, requestID);
       return [];
     }
   }
 
   async function fetchCounters(): Promise<MinifluxCounters | null> {
+    let requestID = '';
     try {
-      const res = await fetch('/api/miniflux/counters');
+      const result = await fetchWithRequestId('/api/miniflux/counters');
+      const res = result.response;
+      requestID = result.requestID;
       if (!res.ok) {
-        console.error('[Miniflux Store] fetchCounters failed:', res.status, res.statusText);
+        logger.error('fetchCounters failed', { status: res.status, status_text: res.statusText }, requestID);
         return null;
       }
       const data: MinifluxCounters = await res.json();
       counters.value = data;
-      console.log('[Miniflux Store] fetchCounters: unreads=%d, reads=%d',
-        Object.keys(data.unreads || {}).length,
-        Object.keys(data.reads || {}).length);
+      logger.info('fetchCounters completed', {
+        unread_feed_count: Object.keys(data.unreads || {}).length,
+        read_feed_count: Object.keys(data.reads || {}).length,
+        remote_unread_total: Object.values(data.unreads || {}).reduce((sum, count) => sum + count, 0),
+      }, requestID);
       return data;
     } catch (e) {
-      console.error('[Miniflux Store] fetchCounters error:', e);
+      logger.error('fetchCounters error', { error: String(e) }, requestID);
       return null;
     }
   }
 
   async function fetchEntries(filter: MinifluxArticleFilter = {}): Promise<MinifluxEntriesResponse | null> {
     isLoading.value = true;
+    let requestID = '';
     try {
       const params = new URLSearchParams();
       if (filter.feed_id) params.append('feed_id', String(filter.feed_id));
@@ -94,19 +108,27 @@ export const useMinifluxStore = defineStore('miniflux', () => {
 
       const qs = params.toString();
       const url = `/api/miniflux/articles${qs ? '?' + qs : ''}`;
-      console.log('[Miniflux Store] fetchEntries:', url);
-      const res = await fetch(url);
+      const result = await fetchWithRequestId(url);
+      const res = result.response;
+      requestID = result.requestID;
+      logger.info('fetchEntries started', { filter }, requestID);
       if (!res.ok) {
-        console.error('[Miniflux Store] fetchEntries failed:', res.status, res.statusText);
+        logger.error('fetchEntries failed', { status: res.status, status_text: res.statusText, filter }, requestID);
         return null;
       }
       const data: MinifluxEntriesResponse = await res.json();
       entries.value = data.entries;
       totalEntries.value = data.total;
-      console.log('[Miniflux Store] fetchEntries: %d entries (total=%d)', data.entries.length, data.total);
+      logger.info('fetchEntries completed', {
+        filter,
+        entry_count: data.entries.length,
+        total: data.total,
+        read_count: data.entries.filter((entry) => entry.status === 'read').length,
+        unread_count: data.entries.filter((entry) => entry.status === 'unread').length,
+      }, requestID);
       return data;
     } catch (e) {
-      console.error('[Miniflux Store] fetchEntries error:', e);
+      logger.error('fetchEntries error', { error: String(e), filter }, requestID);
       return null;
     } finally {
       isLoading.value = false;
@@ -114,101 +136,130 @@ export const useMinifluxStore = defineStore('miniflux', () => {
   }
 
   async function fetchEntry(id: number): Promise<MinifluxEntry | null> {
+    let requestID = '';
     try {
-      const res = await fetch(`/api/miniflux/articles/detail?id=${id}`);
+      const result = await fetchWithRequestId(`/api/miniflux/articles/detail?id=${id}`);
+      const res = result.response;
+      requestID = result.requestID;
       if (!res.ok) {
-        console.error('[Miniflux Store] fetchEntry failed (id=%d):', id, res.status, res.statusText);
+        logger.error('fetchEntry failed', { entry_id: id, status: res.status, status_text: res.statusText }, requestID);
         return null;
       }
       const data = await res.json();
-      console.log('[Miniflux Store] fetchEntry (id=%d): %q', id, data.title);
+      logger.info('fetchEntry completed', { entry_id: id, remote_feed_id: data.feed_id }, requestID);
       return data;
     } catch (e) {
-      console.error('[Miniflux Store] fetchEntry error (id=%d):', id, e);
+      logger.error('fetchEntry error', { entry_id: id, error: String(e) }, requestID);
       return null;
     }
   }
 
   async function updateStatus(entryIDs: number[], status: string, starred?: boolean): Promise<boolean> {
+    let requestID = '';
     try {
-      const res = await fetch('/api/miniflux/articles/status', {
+      const result = await fetchWithRequestId('/api/miniflux/articles/status', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ entry_ids: entryIDs, status, starred }),
       });
+      const res = result.response;
+      requestID = result.requestID;
       if (!res.ok) {
-        console.error('[Miniflux Store] updateStatus failed:', res.status, res.statusText);
+        logger.error('updateStatus failed', {
+          entry_ids: entryIDs,
+          entry_count: entryIDs.length,
+          status,
+          starred,
+          http_status: res.status,
+          status_text: res.statusText,
+        }, requestID);
       } else {
-        console.log('[Miniflux Store] updateStatus: %d entries -> status=%s, starred=%s',
-          entryIDs.length, status, starred);
+        logger.info('updateStatus completed', {
+          entry_ids: entryIDs,
+          entry_count: entryIDs.length,
+          status,
+          starred,
+        }, requestID);
       }
       return res.ok;
     } catch (e) {
-      console.error('[Miniflux Store] updateStatus error:', e);
+      logger.error('updateStatus error', { entry_ids: entryIDs, status, starred, error: String(e) }, requestID);
       return false;
     }
   }
 
   async function markFeedAsRead(feedID: number): Promise<boolean> {
+    let requestID = '';
     try {
-      const res = await fetch(`/api/miniflux/feeds/mark-read?id=${feedID}`, { method: 'POST' });
+      const result = await fetchWithRequestId(`/api/miniflux/feeds/mark-read?id=${feedID}`, { method: 'POST' });
+      const res = result.response;
+      requestID = result.requestID;
       if (!res.ok) {
-        console.error('[Miniflux Store] markFeedAsRead failed (feed=%d):', feedID, res.status, res.statusText);
+        logger.error('markFeedAsRead failed', { remote_feed_id: feedID, status: res.status, status_text: res.statusText }, requestID);
       } else {
-        console.log('[Miniflux Store] markFeedAsRead (feed=%d)', feedID);
+        logger.info('markFeedAsRead completed', { remote_feed_id: feedID }, requestID);
       }
       return res.ok;
     } catch (e) {
-      console.error('[Miniflux Store] markFeedAsRead error (feed=%d):', feedID, e);
+      logger.error('markFeedAsRead error', { remote_feed_id: feedID, error: String(e) }, requestID);
       return false;
     }
   }
 
   async function markCategoryAsRead(categoryID: number): Promise<boolean> {
+    let requestID = '';
     try {
-      const res = await fetch(`/api/miniflux/categories/mark-read?id=${categoryID}`, { method: 'POST' });
+      const result = await fetchWithRequestId(`/api/miniflux/categories/mark-read?id=${categoryID}`, { method: 'POST' });
+      const res = result.response;
+      requestID = result.requestID;
       if (!res.ok) {
-        console.error('[Miniflux Store] markCategoryAsRead failed (category=%d):', categoryID, res.status, res.statusText);
+        logger.error('markCategoryAsRead failed', { category_id: categoryID, status: res.status, status_text: res.statusText }, requestID);
       } else {
-        console.log('[Miniflux Store] markCategoryAsRead (category=%d)', categoryID);
+        logger.info('markCategoryAsRead completed', { category_id: categoryID }, requestID);
       }
       return res.ok;
     } catch (e) {
-      console.error('[Miniflux Store] markCategoryAsRead error (category=%d):', categoryID, e);
+      logger.error('markCategoryAsRead error', { category_id: categoryID, error: String(e) }, requestID);
       return false;
     }
   }
 
   async function markAllAsRead(): Promise<boolean> {
+    let requestID = '';
     try {
-      const res = await fetch('/api/miniflux/mark-all-read', { method: 'POST' });
+      const result = await fetchWithRequestId('/api/miniflux/mark-all-read', { method: 'POST' });
+      const res = result.response;
+      requestID = result.requestID;
       if (!res.ok) {
-        console.error('[Miniflux Store] markAllAsRead failed:', res.status, res.statusText);
+        logger.error('markAllAsRead failed', { status: res.status, status_text: res.statusText }, requestID);
       } else {
-        console.log('[Miniflux Store] markAllAsRead: success');
+        logger.info('markAllAsRead completed', {}, requestID);
       }
       return res.ok;
     } catch (e) {
-      console.error('[Miniflux Store] markAllAsRead error:', e);
+      logger.error('markAllAsRead error', { error: String(e) }, requestID);
       return false;
     }
   }
 
   async function toggleBookmark(entryID: number): Promise<boolean> {
+    let requestID = '';
     try {
-      const res = await fetch('/api/miniflux/articles/status', {
+      const result = await fetchWithRequestId('/api/miniflux/articles/status', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ entry_ids: [entryID], starred: true }),
       });
+      const res = result.response;
+      requestID = result.requestID;
       if (!res.ok) {
-        console.error('[Miniflux Store] toggleBookmark failed (entry=%d):', entryID, res.status, res.statusText);
+        logger.error('toggleBookmark failed', { entry_id: entryID, status: res.status, status_text: res.statusText }, requestID);
       } else {
-        console.log('[Miniflux Store] toggleBookmark (entry=%d)', entryID);
+        logger.info('toggleBookmark completed', { entry_id: entryID }, requestID);
       }
       return res.ok;
     } catch (e) {
-      console.error('[Miniflux Store] toggleBookmark error (entry=%d):', entryID, e);
+      logger.error('toggleBookmark error', { entry_id: entryID, error: String(e) }, requestID);
       return false;
     }
   }

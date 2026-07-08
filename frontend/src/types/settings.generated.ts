@@ -57,6 +57,7 @@ export interface SettingsData {
   last_global_refresh: string;
   last_network_test: string;
   layout_mode: string;
+  log_level: string;
   max_article_age_days: number;
   max_cache_size_mb: number;
   max_concurrent_refreshes: string;
@@ -69,6 +70,7 @@ export interface SettingsData {
   microsoft_region: string;
   miniflux_api_key: string;
   miniflux_auto_sync_interval: number;
+  miniflux_diagnostic_logging: boolean;
   miniflux_enabled: boolean;
   miniflux_last_sync_time: string;
   miniflux_server_url: string;

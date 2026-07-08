@@ -1,26 +1,30 @@
 package miniflux
 
 import (
-	"io"
-	"log"
-	"os"
-	"path/filepath"
+	"context"
+	"fmt"
+
+	"MrRSS/internal/logging"
 )
 
-// Logger is the package-level logger for Miniflux debugging.
-// It writes to both stderr and a log file in the system temp directory.
-var Logger *log.Logger
+// Logger keeps older Miniflux call sites working while routing them to the
+// unified application logger.
+var Logger compatLogger
 
-func init() {
-	logDir := os.TempDir()
-	logPath := filepath.Join(logDir, "mrrss_miniflux_debug.log")
+type compatLogger struct{}
 
-	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
-	if err != nil {
-		Logger = log.New(os.Stderr, "[Miniflux] ", log.LstdFlags)
-		return
-	}
+func (compatLogger) Printf(format string, v ...interface{}) {
+	logging.Component("miniflux").Info(fmt.Sprintf(format, v...))
+}
 
-	Logger = log.New(io.MultiWriter(os.Stderr, f), "[Miniflux] ", log.LstdFlags)
-	Logger.Printf("Miniflux debug log initialized: %s", logPath)
+func logInfo(ctx context.Context, message string, args ...any) {
+	logging.WithRequest(ctx, logging.Component("miniflux")).InfoContext(ctx, message, args...)
+}
+
+func logDebug(ctx context.Context, message string, args ...any) {
+	logging.WithRequest(ctx, logging.Component("miniflux")).DebugContext(ctx, message, args...)
+}
+
+func logError(ctx context.Context, message string, args ...any) {
+	logging.WithRequest(ctx, logging.Component("miniflux")).ErrorContext(ctx, message, args...)
 }

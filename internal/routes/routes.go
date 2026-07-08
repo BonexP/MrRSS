@@ -24,7 +24,7 @@ type Config struct {
 // DefaultConfig returns the default route configuration.
 func DefaultConfig() Config {
 	return Config{
-		EnableLogging:  false,
+		EnableLogging:  true,
 		EnableRecovery: true,
 		EnableCORS:     false,
 		CORSOrigins:    []string{"*"},
@@ -61,6 +61,8 @@ func RegisterAPIRoutesWithConfig(mux *http.ServeMux, h *core.Handler, cfg Config
 func WrapWithMiddleware(handler http.Handler, cfg Config) http.Handler {
 	var middlewares []middleware.Middleware
 
+	middlewares = append(middlewares, middleware.RequestID())
+
 	if cfg.EnableRecovery {
 		middlewares = append(middlewares, middleware.Recovery())
 	}
@@ -73,7 +75,8 @@ func WrapWithMiddleware(handler http.Handler, cfg Config) http.Handler {
 		corsConfig := middleware.CORSConfig{
 			AllowedOrigins: cfg.CORSOrigins,
 			AllowedMethods: []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
-			AllowedHeaders: []string{"Content-Type", "Authorization"},
+			AllowedHeaders: []string{"Content-Type", "Authorization", "X-Request-ID"},
+			ExposedHeaders: []string{"X-Request-ID"},
 		}
 		middlewares = append(middlewares, middleware.CORSWithConfig(corsConfig))
 	}
