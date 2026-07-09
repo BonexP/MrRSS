@@ -34,10 +34,11 @@ MrRSS treats Miniflux as the primary RSS server. Instead of duplicating article 
 |------|---------|
 | `internal/miniflux/client.go` | Miniflux REST API v1 client (all endpoints) |
 | `internal/miniflux/feed_sync.go` | Feed list syncer (lightweight, no article data) |
-| `internal/miniflux/logger.go` | Package-level debug logger |
+| `internal/miniflux/logger.go` | Compatibility logger routed into the unified app log |
 | `internal/handlers/miniflux/miniflux_handlers.go` | HTTP proxy handlers (14 endpoints) |
 | `internal/routes/other_routes.go` | Route registration for `/api/miniflux/*` |
 | `frontend/src/stores/miniflux.ts` | Pinia store |
+| `frontend/src/utils/logger.ts` | Structured frontend logger and `X-Request-ID` fetch helper |
 | `frontend/src/components/modals/settings/plugins/MinifluxSettings.vue` | Settings UI |
 
 ## Settings
@@ -52,6 +53,15 @@ Schema-generated settings stored in `settings_schema.json`:
 | `miniflux_last_sync_time` | string | "" | Last feed list sync timestamp |
 | `miniflux_auto_sync_interval` | int | 30 | Feed list auto-sync interval (minutes) |
 | `miniflux_sync_on_startup` | bool | true | Sync feed list on application start |
+| `miniflux_diagnostic_logging` | bool | false | Enable detailed Miniflux count/mapping diagnostics |
+| `log_level` | string | `info` | Unified backend/frontend log level |
+
+## Diagnostics
+
+- Backend and Miniflux integration logs are written to the unified `logs/debug.log`.
+- Frontend Miniflux requests use `X-Request-ID`; the same request ID is returned by the API middleware and included in backend/frontend log events.
+- Detailed unread counter and local/remote feed mapping diagnostics are controlled by `miniflux_diagnostic_logging`.
+- Logs must not include API keys, passwords, authorization headers, article bodies, or full response bodies.
 
 ## Architecture (Quick Summary)
 

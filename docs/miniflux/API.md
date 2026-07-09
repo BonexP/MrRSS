@@ -10,6 +10,10 @@ All endpoints (except `test-connection` and `status`) require `miniflux_enabled 
 
 When proxying to the Miniflux server, the client uses `X-Auth-Token` header with the configured API key.
 
+## Request Tracing
+
+All `/api/*` requests support `X-Request-ID`. If the frontend sends one, the backend preserves it; otherwise middleware generates one and returns it in the response header. Miniflux frontend store requests use this header so frontend logs, backend handler logs, and Miniflux client logs can be correlated.
+
 ---
 
 ## Endpoints
@@ -21,9 +25,7 @@ Get sync status information.
 **Response:**
 ```json
 {
-  "last_sync_time": "2026-07-02T10:30:00Z",
-  "pending_changes": 3,
-  "failed_items": 1
+  "last_sync_time": "2026-07-02T10:30:00Z"
 }
 ```
 
@@ -115,9 +117,9 @@ List entries from the Miniflux server with filters.
 
 | Param | Type | Description |
 |-------|------|-------------|
-| `feed_id` | int | Filter by feed |
+| `feed_id` | int | Remote Miniflux feed ID, not the local MrRSS feed ID |
 | `category_id` | int | Filter by category |
-| `status` | string | `read`, `unread`, `removed` |
+| `status` | string | `read`, `unread`, `removed`; omitted means normal list (`read` + `unread`) |
 | `starred` | bool | Filter starred only |
 | `limit` | int | Max results (default 100) |
 | `offset` | int | Pagination offset |
@@ -151,6 +153,8 @@ List entries from the Miniflux server with filters.
   ]
 }
 ```
+
+When `status` is omitted, MrRSS excludes Miniflux `removed` entries by sending repeated upstream status filters for `read` and `unread`.
 
 ---
 
@@ -187,6 +191,8 @@ Mark all entries in a feed as read.
 
 **Query params:** `id=<feed_id>`
 
+`id` is the remote Miniflux feed ID. Frontend callers must map local `feeds.id` to `feeds.miniflux_feed_id` first.
+
 **Response:** `200 OK` on success.
 
 ---
@@ -211,13 +217,13 @@ Mark all entries as read.
 
 ### 12. POST `/api/miniflux/sync`
 
-Start a full bidirectional sync (async, returns immediately).
+Start a feed-list metadata sync (async, returns immediately). This does not sync articles or push queued article status changes.
 
 **Response:**
 ```json
 {
   "status": "sync_started",
-  "message": "Miniflux synchronization started"
+  "message": "Miniflux feed list sync started"
 }
 ```
 
@@ -225,21 +231,9 @@ Start a full bidirectional sync (async, returns immediately).
 
 ---
 
-### 13. POST `/api/miniflux/sync-feed`
+### 13. POST `/api/miniflux/sync-feed` (NOT IMPLEMENTED)
 
-Start a single-feed sync (async).
-
-**Query params:** `feed_id=<local_feed_id>`
-
-**Response:**
-```json
-{
-  "status": "sync_started",
-  "message": "Feed synchronization started"
-}
-```
-
-**Error:** `400 Bad Request` if feed not found or not a Miniflux source.
+Single-feed sync is not currently registered. Feed metadata is synced through `/api/miniflux/sync`; article data is fetched live through `/api/miniflux/articles`.
 
 ---
 
@@ -263,6 +257,5 @@ mux.HandleFunc("/api/miniflux/categories/mark-read", ...)
 mux.HandleFunc("/api/miniflux/mark-all-read", ...)
 mux.HandleFunc("/api/miniflux/test-connection", ...)
 mux.HandleFunc("/api/miniflux/sync", ...)
-mux.HandleFunc("/api/miniflux/sync-feed", ...)
 mux.HandleFunc("/api/miniflux/status", ...)
 ```

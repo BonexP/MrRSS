@@ -16,8 +16,10 @@ Full Miniflux REST API v1 wrapper (~30 endpoints). All proxy and sync operations
 
 Key characteristics:
 - `X-Auth-Token` header injection for all requests
+- `X-Request-ID` propagation from MrRSS API requests to client logs
 - JSON encode/decode with proper error handling
 - Context-based timeout propagation
+- Structured request path, HTTP status, and duration logging without credentials or response bodies
 - No local state beyond connection configuration
 
 ### Proxy Handlers (`internal/handlers/miniflux/miniflux_handlers.go`)
@@ -142,6 +144,22 @@ miniflux_feed_id    INTEGER DEFAULT 0   -- Miniflux server feed ID
 
 No Miniflux-specific columns exist on the `articles` table. Articles are never stored locally.
 
+## Current Routing and Counts
+
+- Sidebar selections use local `feeds.id`.
+- Miniflux article-list and mark-feed-read requests use remote `feeds.miniflux_feed_id`.
+- In-memory Miniflux articles use `article.id = -entry.id`; `article.feed_id` is the mapped local feed ID when available.
+- `HandleArticles` defaults to upstream `read` + `unread` status filters when no explicit status is requested, so `removed` entries are excluded from normal lists.
+- `fetchUnreadCounts()` merges local article counts with `/api/miniflux/counters`, subtracting stale local Miniflux counts before adding remote Miniflux totals.
+
+## Logging
+
+- Backend logs use the unified `internal/logging` package and append to `logs/debug.log`.
+- `internal/miniflux/logger.go` is a compatibility shim that writes to the same unified logger.
+- Frontend Miniflux API calls use `fetchWithRequestId()` and send `X-Request-ID`.
+- `/api/logs/frontend` records structured frontend diagnostic events in the backend log.
+- `miniflux_diagnostic_logging` enables detailed local/remote feed mapping and unread counter diagnostics.
+
 ## Error Handling
 
 | Error | Behavior |
@@ -161,4 +179,5 @@ Since there is no local article cache, **offline browsing of Miniflux feeds is n
 - **API key encryption**: Stored encrypted via `crypto.Encrypt()`/`Decrypt()`
 - **TLS**: Relies on Miniflux server HTTPS; Go standard TLS handling
 - **No credentials in logs**: API keys are never logged
+- **No article bodies in logs**: Article content and full response bodies are intentionally excluded from diagnostic fields
 - **No data exposure**: Miniflux data is never persisted locally, reducing attack surface

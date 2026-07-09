@@ -1,256 +1,158 @@
-# Known Issues — Miniflux Integration
+# Known Issues - Miniflux Integration
 
 ## Status Overview
 
 | # | Issue | Severity | Status |
 |---|-------|----------|--------|
 | 1 | `client.go.bak` dead file | Low | **Done** |
-| 2 | Fragile feed ID heuristic (`id < 0`) | Medium | Pending |
+| 2 | Local/remote feed ID routing mismatch | Medium | **Done** |
 | 3 | Deprecated columns `miniflux_entry_id` / `miniflux_item_id` | Low | **Done** |
-| 4 | Duplicate feed entries in sidebar — **proxy merge was removed, but `GetFeeds()` missing `is_miniflux_source` caused feedMap to never match** | High | **Done** |
-| 5 | `FetchAll()` / task manager doesn't skip Miniflux feeds | Medium | **Done** |
-| 6 | `HandleSync` — per-instance mutex allows concurrent syncs | Medium | **Done** |
-| 7 | `HandleAddFeed` duplicate check not Miniflux-aware | Low | **Done** |
+| 4 | Duplicate feed entries in sidebar | High | **Done** |
+| 5 | `FetchAll()` / task manager did not skip Miniflux feeds | Medium | **Done** |
+| 6 | `HandleSync` per-instance mutex allowed concurrent syncs | Medium | **Done** |
+| 7 | `HandleAddFeed` duplicate check was not Miniflux-aware | Low | **Done** |
 
-The following issues were **resolved by the proxy architecture refactor**:
+The following old issues were resolved by the proxy architecture refactor:
 
 | Old Issue | Resolution |
 |-----------|------------|
 | Sync queue naming confusion (`freshrss_sync_db.go`) | Miniflux no longer uses the sync queue |
-| Immediate sync overscoping | No `performImmediateSync` — status goes direct via proxy |
-| `*WithSync` ignores `is_miniflux_source` | No DB-layer sync — proxy handlers handle status directly |
-
----
+| Immediate sync overscoping | No `performImmediateSync`; status goes direct via proxy |
+| `*WithSync` ignores `is_miniflux_source` | No DB-layer sync; proxy handlers handle status directly |
 
 ## Issue #1: `client.go.bak` Dead File
 
 **Severity:** Low
-**File:** `internal/miniflux/client.go.bak` (539 lines)
-**Status:** Done (removed in proxy architecture refactor)
+**File:** `internal/miniflux/client.go.bak`
+**Status:** Done
 
-### Description
+An unused backup copy of the Miniflux client was present in the repository. It was superseded by `internal/miniflux/client.go` and was removed during the proxy architecture refactor.
 
-A backup/older version of `client.go` was present in the repository. It was superseded by the 1365-line `client.go` and was never imported or referenced anywhere.
-
-### Fix
-
-Removed: `rm internal/miniflux/client.go.bak`
-
----
-
-## Issue #2: Fragile Feed ID Heuristic in Frontend
+## Issue #2: Local/Remote Feed ID Routing Mismatch
 
 **Severity:** Medium
-**File:** `frontend/src/stores/app.ts` (function `isMinifluxFeedId`)
-**Status:** Pending
+**Files:**
+- `frontend/src/stores/app.ts`
+- `frontend/src/stores/miniflux.ts`
+- `internal/handlers/miniflux/miniflux_handlers.go`
+
+**Status:** Done
 
 ### Description
 
-The frontend uses negative IDs as a heuristic to determine if a feed is from Miniflux:
+Miniflux feeds are stored as positive local rows in the local `feeds` table. Sidebar selections therefore use local `feeds.id`, while Miniflux API calls require remote `feeds.miniflux_feed_id`.
+
+The older negative-ID heuristic was not enough by itself:
 
 ```typescript
 function isMinifluxFeedId(id: number): boolean {
-    return id < 0;
+  return id < 0;
 }
 ```
-
-Now that `GetFeeds()` properly returns `is_miniflux_source`, the heuristic can be replaced with an explicit field check.
 
 ### Impact
 
-- Code is harder to reason about — relies on an implicit convention
-- If feed conversion logic changes without updating `isMinifluxFeedId`, routing breaks silently
-- Miniflux articles could be treated as local articles, or vice versa
+- Miniflux articles could be treated as local articles, so read/favorite actions might call local article endpoints instead of `/api/miniflux/articles/status`.
+- `/api/miniflux/articles` could receive a local feed ID instead of the remote `miniflux_feed_id`.
+- Unread counts could show stale local counts for Miniflux feeds instead of Miniflux server counters.
 
-### Fix (Recommended)
+### Fix
 
-Replace heuristic with explicit field check:
+The frontend now uses explicit helpers:
 
 ```typescript
 function isMinifluxFeedId(id: number): boolean {
-    if (id < 0) return true;
-    const feed = feeds.value.find(f => f.id === id);
-    return feed?.is_miniflux_source === true;
+  if (id < 0) return true;
+  const feed = feeds.value.find((f) => f.id === id);
+  return feed?.is_miniflux_source === true || (feed?.miniflux_feed_id ?? 0) > 0;
 }
 ```
 
-This already exists but only triggers when `id >= 0`. The negative ID fallback handles the proxy article case (`feed_id < 0`).
+Related helpers map local feed IDs to remote Miniflux feed IDs for API calls, and remote feed IDs back to local feed IDs for in-memory article display. Negative IDs remain only for in-memory Miniflux article IDs (`article.id = -entry.id`) and unmapped remote feed fallbacks.
 
----
+Additional fixes:
+
+- `markArticleReadState()` and `setArticleFavoriteState()` route Miniflux entries through `minifluxStore.updateStatus()`.
+- `fetchUnreadCounts()` merges Miniflux `/feeds/counters` by mapping remote feed IDs to local feed IDs and subtracting stale local Miniflux counts from the total.
+- `fetchFilterCounts()` applies the same mapping for unread filter counts.
+- `HandleArticles` excludes Miniflux `removed` entries from normal lists by defaulting to `read` + `unread` upstream status filters when no explicit status is requested.
+- Structured diagnostics record local feed ID, remote feed ID, totals, mapping failures, entry count, read/unread/removed counts, request ID, and rollback state.
 
 ## Issue #3: Deprecated Columns in Database
 
 **Severity:** Low
-**File:** `internal/database/init.go` (lines 96-105)
-**Status:** Done (columns removed in proxy architecture refactor)
+**File:** `internal/database/init.go`
+**Status:** Done
 
-### Description
+Since the proxy architecture stores no Miniflux article data locally, the following `articles` columns are no longer needed:
 
-Since the proxy architecture stores no Miniflux article data locally, the following columns on the `articles` table were no longer needed:
-- `miniflux_entry_id INTEGER DEFAULT 0` — never used
-- `miniflux_item_id INTEGER DEFAULT 0` — no longer used after removing local article storage
+- `miniflux_entry_id`
+- `miniflux_item_id`
 
 The `feeds` table columns remain:
-- `is_miniflux_source BOOLEAN DEFAULT 0` — **kept** (used for feed routing)
-- `miniflux_feed_id INTEGER DEFAULT 0` — **kept** (used for feed matching)
 
-### Fix
+- `is_miniflux_source` - used for feed routing
+- `miniflux_feed_id` - used for remote feed matching
 
-Removed the article column migrations from `init.go`. For existing databases, the columns remain but are never written to.
-
----
+For existing databases, old article columns may remain but are not written by the proxy flow.
 
 ## Issue #4: Duplicate Feed Entries in Sidebar
 
 **Severity:** High
 **Files:**
-- `internal/database/feed_db.go` — `GetFeeds()` SELECT missing `is_miniflux_source`, `miniflux_feed_id`
-- `internal/database/tags_db.go` — `GetFeedsByTag()` SELECT missing the same columns
-- `internal/miniflux/sync.go` — feedMap never matched Miniflux feeds
-- `internal/handlers/miniflux/miniflux_handlers.go` — per-instance mutex
-- `frontend/src/stores/app.ts` — proxy merge (removed earlier)
+- `internal/database/feed_db.go`
+- `internal/database/tags_db.go`
+- `internal/miniflux/sync.go`
+- `internal/handlers/miniflux/miniflux_handlers.go`
+- `frontend/src/stores/app.ts`
+
 **Status:** Done
 
 ### Symptoms
 
 After enabling Miniflux integration:
-1. Clicking Miniflux sync creates feed entries in local DB (with correct `is_miniflux_source=1`, `miniflux_feed_id=N`)
-2. Clicking main page refresh triggers another sync + standard `FetchAll()`
-3. The sidebar shows feeds but `is_miniflux_source` is always `false` from the API → feedMap matching fails → sync always reprocesses every feed
-4. `FetchAll()` tries to fetch Miniflux feed RSS URLs directly, downloading articles locally instead of using the proxy
-5. Under concurrent syncs (mutex was per-instance), `AddFeed()` could create duplicate rows
 
-### Root Cause Chain
-
-```
-1. GetFeeds() SELECT didn't include is_miniflux_source / miniflux_feed_id
-   └─ All feeds returned with IsMinifluxSource=false (Go zero value)
-      ├─ createFeedsFromServer() feedMap key = {URL, false}
-      │  └─ lookup key = {URL, true} → never matches
-      │     └─ Every sync falls to CREATE path → AddFeed() URL-based dedup
-      │        └─ Does not produce DB duplicates, but wastes CPU
-      │
-      ├─ FetchAll() includes Miniflux feeds in standard refresh
-      │  └─ Downloads RSS directly → local articles stored
-      │     └─ Article duplication (local RSS + Miniflux proxy)
-      │
-      └─ Frontend isMinifluxFeedId() always returns false
-         └─ Correct context menu / article routing never triggers
-```
+1. Miniflux sync creates feed entries in the local DB with `is_miniflux_source=1` and `miniflux_feed_id=N`.
+2. `GetFeeds()` returned `is_miniflux_source=false`, so frontend routing and sync feed matching failed.
+3. Standard refresh tried to fetch Miniflux feed RSS URLs directly, storing local duplicate articles.
+4. Concurrent sync requests could overlap because the mutex was scoped to each service instance.
 
 ### Fixes Applied
 
-| # | File | Change |
-|---|------|--------|
-| F1 | `internal/database/feed_db.go` | `GetFeeds()` SELECT added `COALESCE(is_miniflux_source, 0)` + `COALESCE(miniflux_feed_id, 0)`, Scan added `&f.IsMinifluxSource` + `&f.MinifluxFeedID` |
-| F1b | `internal/database/feed_db.go` | `GetFeedByID()` SELECT and Scan updated similarly |
-| F1c | `internal/database/tags_db.go` | `GetFeedsByTag()` SELECT and Scan updated similarly |
-| F2 | `internal/feed/fetcher.go` | `FetchAll()` filters out feeds where `IsMinifluxSource == true` |
-| F2b | `internal/feed/task_manager.go` | `AddToQueueHead()`, `AddToQueueTail()`, `AddGlobalRefresh()`, `ExecuteImmediately()` all skip Miniflux feeds |
-| F3 | `internal/handlers/miniflux/miniflux_handlers.go` | Package-level `syncMutex` serializes concurrent `HandleSync` calls |
-| F4 | `internal/handlers/feed/feed_handlers.go` | `HandleAddFeed` duplicate check returns `is_miniflux_source` for better error reporting |
-| F5 | `frontend/src/stores/app.ts` | Proxy feed merge removed from `fetchFeeds()` (done previously) |
+| File | Change |
+|------|--------|
+| `internal/database/feed_db.go` | `GetFeeds()` and `GetFeedByID()` now return `is_miniflux_source` and `miniflux_feed_id` |
+| `internal/database/tags_db.go` | `GetFeedsByTag()` now returns Miniflux source fields |
+| `internal/feed/fetcher.go` | `FetchAll()` skips Miniflux feeds |
+| `internal/feed/task_manager.go` | Queue entry points skip Miniflux feeds |
+| `internal/handlers/miniflux/miniflux_handlers.go` | Package-level `syncMutex` serializes sync requests |
+| `internal/handlers/feed/feed_handlers.go` | Duplicate feed errors identify existing Miniflux feeds |
+| `frontend/src/stores/app.ts` | Removed proxy feed merge from `fetchFeeds()` |
 
-### How It Works Now
-
-```mermaid
-sequenceDiagram
-    participant User
-    participant Sidebar
-    participant AppStore
-    participant API as /api/feeds
-    participant DB as Local SQLite
-    participant Sync as FeedSyncService
-    participant Proxy as /api/miniflux/feeds
-    participant Miniflux as Miniflux Server
-
-    User->>Sync: Click "Miniflux Sync"
-    Sync->>Miniflux: GET /feeds (API Key)
-    Miniflux-->>Sync: feeds[]
-    Sync->>DB: AddFeed/UpdateMinifluxFeedID
-    Note over DB: is_miniflux_source=1, miniflux_feed_id=N
-
-    User->>Sidebar: Click "Refresh"
-    Sidebar->>AppStore: fetchFeeds()
-    AppStore->>API: GET /api/feeds
-    API->>DB: GetFeeds()
-    Note over DB: Now returns is_miniflux_source=true!
-    DB-->>API: feeds[]
-    API-->>AppStore: feeds (with is_miniflux_source)
-    AppStore->>Sidebar: store.feeds = data
-
-    Sidebar->>Sidebar: isMinifluxFeedId() checks is_miniflux_source
-    Note over Sidebar: Correctly identifies Miniflux feeds
-```
-
-### Prevention
-
-- `uq_feeds_url_source` UNIQUE index on `(url, is_miniflux_source, is_freshrss_source)` prevents DB-level duplicates
-- `syncMutex` in `miniflux_handlers.go` serializes sync requests
-- `AddFeed()` sameSource check (based on `is_freshrss_source` only) prevents local ↔ Miniflux duplication for same-URL feeds
-
----
-
-## Issue #5: `FetchAll()` / Task Manager Doesn't Skip Miniflux Feeds
+## Issue #5: `FetchAll()` / Task Manager Did Not Skip Miniflux Feeds
 
 **Severity:** Medium
 **Files:** `internal/feed/fetcher.go`, `internal/feed/task_manager.go`
 **Status:** Done
 
-### Description
+The standard feed refresh path treated Miniflux proxy feeds as normal RSS feeds and downloaded origin articles locally. The fetcher and task manager now skip feeds where `IsMinifluxSource == true`.
 
-The standard feed refresh (`FetchAll()`) and task manager (`AddToQueueHead`, `AddToQueueTail`, `AddGlobalRefresh`, `ExecuteImmediately`) did not check for `IsMinifluxSource`, causing Miniflux proxy feeds to be treated as regular RSS feeds. Their RSS URLs were fetched directly, downloading articles from the origin server instead of routing through the Miniflux proxy.
-
-### Fix
-
-Added `feed.IsMinifluxSource` checks alongside the existing `feed.IsFreshRSSSource` checks in all four task manager entry points and in `FetchAll()`. Miniflux feeds are now excluded from standard RSS fetching.
-
----
-
-## Issue #6: `HandleSync` Per-Instance Mutex Allows Concurrent Syncs
+## Issue #6: `HandleSync` Per-Instance Mutex Allowed Concurrent Syncs
 
 **Severity:** Medium
 **File:** `internal/handlers/miniflux/miniflux_handlers.go`
 **Status:** Done
 
-### Description
+Each call to `HandleSync` previously created a new `FeedSyncService` with its own mutex. A package-level `syncMutex` now serializes Miniflux feed-list sync requests.
 
-Each call to `HandleSync` created a new `FeedSyncService` instance, each with its own `sync.Mutex`. Two concurrent sync calls from `refreshFeeds()` could run simultaneously, both calling `AddFeed()` for the same set of URLs, potentially creating duplicate rows.
-
-### Fix
-
-Added a package-level `syncMutex` that is acquired by the goroutine before performing the sync. Concurrent sync requests are serialized — the second request blocks until the first completes.
-
----
-
-## Issue #7: `HandleAddFeed` Duplicate Check Not Miniflux-Aware
+## Issue #7: `HandleAddFeed` Duplicate Check Was Not Miniflux-Aware
 
 **Severity:** Low
 **File:** `internal/handlers/feed/feed_handlers.go`
 **Status:** Done
 
-### Description
+The duplicate feed check now reads `is_miniflux_source` from the existing feed and returns a more useful error when the duplicate is already a Miniflux feed.
 
-The duplicate feed check in `HandleAddFeed` only checked `is_freshrss_source`, giving unhelpful error messages when a feed with the same URL already existed as a Miniflux proxy feed.
+## Current Priority
 
-### Fix
-
-The check now also reads `is_miniflux_source` from the existing feed and includes it in the error message (e.g., "feed with this URL already exists as a Miniflux feed").
-
----
-
-## Issue Summary
-
-| # | Issue | Files | Severity | Status |
-|---|-------|-------|----------|--------|
-| 1 | `client.go.bak` dead file | `internal/miniflux/client.go.bak` | Low | **Done** |
-| 2 | Feed ID heuristic via negative IDs | `frontend/src/stores/app.ts` | Medium | Pending |
-| 3 | Deprecated article columns | `internal/database/init.go` | Low | **Done** |
-| 4 | Duplicate feed entries — root cause: `GetFeeds()` missing columns | Multiple (see above) | **High** | **Done** |
-| 5 | `FetchAll()` / task manager skips Miniflux feeds | `fetcher.go`, `task_manager.go` | Medium | **Done** |
-| 6 | `HandleSync` per-instance mutex | `miniflux_handlers.go` | Medium | **Done** |
-| 7 | `HandleAddFeed` duplicate check not Miniflux-aware | `feed_handlers.go` | Low | **Done** |
-
-## Priority Order
-
-1. **#2** (Medium) — Replace negative ID heuristic with `is_miniflux_source` field check
+No pending Miniflux integration issues are tracked in this file after the local/remote feed ID and unread counter fixes. New issues should include the relevant `request_id` from `logs/debug.log`.

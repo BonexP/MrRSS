@@ -75,7 +75,13 @@ app.ts setFeed(feedId)
 - Miniflux handles filtering (unread, starred, search) — not local
 - No local article cache — every page load queries Miniflux
 - Miniflux entry IDs are converted to negative local IDs for display (`id = -entry.id`)
-- Feed IDs are negative for Miniflux feeds (`feed_id = -mf_feed_id`)
+- Article `feed_id` uses the mapped local feed ID when available; negative `feed_id = -remote_feed_id` is only a fallback for unmapped remote feeds
+
+**Current implementation notes:**
+- Frontend maps local `feeds.id` to remote `feeds.miniflux_feed_id` before calling `/api/miniflux/articles`.
+- If no explicit status filter is supplied, the backend requests both `read` and `unread` entries so Miniflux `removed` entries do not appear in normal lists.
+- Read/favorite changes are routed from `app.ts` through `minifluxStore.updateStatus()` when the article has a negative Miniflux entry ID, a negative fallback feed ID, or a mapped local Miniflux feed.
+- Failed Miniflux read/favorite updates roll back the optimistic frontend state when the request returns false.
 
 ## 3. Status Push
 

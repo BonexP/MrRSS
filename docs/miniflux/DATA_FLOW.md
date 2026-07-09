@@ -139,6 +139,13 @@ useArticleActions.ts / useArticleDetail.ts
         └── No database change needed
 ```
 
+## Current Browsing Notes
+
+- The sidebar and article display use local `feeds.id` for mapped Miniflux feeds.
+- `/api/miniflux/articles` receives the remote `feeds.miniflux_feed_id`, not the local feed ID.
+- When no `status` query parameter is present, the backend sends repeated Miniflux `status=read&status=unread` filters. This keeps `removed` entries out of normal article lists while still allowing explicit status-filtered requests.
+- Read/favorite changes are optimistic; if the Miniflux status request returns failure, the frontend rolls back the local state where supported.
+
 ## Data Mapping
 
 ### Feed Mapping (local cache)
@@ -162,7 +169,21 @@ useArticleActions.ts / useArticleDetail.ts
 | `is_read` | Miniflux `Entry.Status == "read"` | From proxy response |
 | `is_favorite` | Miniflux `Entry.Starred` | From proxy response |
 | `published_at` | Miniflux `Entry.PublishedAt` | From proxy response |
+| `id` | `-Miniflux Entry.ID` | Negative ID distinguishes in-memory proxy entries from local DB articles |
+| `feed_id` | Local feed `id`, fallback `-Entry.FeedID` | Local ID is used when `miniflux_feed_id` is mapped; negative fallback is only for unmapped remote feeds |
 | `miniflux_entry_id` | Miniflux `Entry.ID` | Held in memory for status push |
+
+## Unread Counter Merge
+
+Unread counts combine local article counts and Miniflux server counters:
+
+1. Fetch local counts from `/api/articles/unread-counts`.
+2. Fetch Miniflux counters from `/api/miniflux/counters`.
+3. Remove stale local counts for feeds marked `is_miniflux_source`.
+4. Map each remote Miniflux feed ID to its local feed ID through `miniflux_feed_id`.
+5. Set the merged total to `local_total - local_miniflux_unread_total + remote_miniflux_unread_total`.
+
+The unread filter count uses the same remote-to-local feed mapping. If `miniflux_diagnostic_logging` is enabled, logs include mapped feed counts, unmapped remote feed IDs, local totals, remote totals, and merged totals.
 
 ## No Queue Needed
 
