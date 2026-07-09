@@ -125,6 +125,7 @@ export const useMinifluxStore = defineStore('miniflux', () => {
         total: data.total,
         read_count: data.entries.filter((entry) => entry.status === 'read').length,
         unread_count: data.entries.filter((entry) => entry.status === 'unread').length,
+        removed_count: data.entries.filter((entry) => entry.status === 'removed').length,
       }, requestID);
       return data;
     } catch (e) {

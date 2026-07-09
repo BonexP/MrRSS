@@ -146,7 +146,7 @@ export const useAppStore = defineStore('app', () => {
       published_at: entry.published_at,
       is_read: entry.status === 'read',
       is_favorite: entry.starred,
-      is_hidden: false,
+      is_hidden: entry.status === 'removed',
       is_read_later: false,
       author: entry.author || '',
     };
@@ -281,15 +281,13 @@ export const useAppStore = defineStore('app', () => {
       tempSelection.value = { feedId, category: null };
       // Clear and reset will be handled by fetchArticles
     } else {
-      // For Miniflux feeds, reset filter to 'all' since entries are fetched live
-      // and don't support all local filter states (unread, favorites, etc.)
-      if (isMinifluxFeedId(feedId)) {
+      const isMiniflux = isMinifluxFeedId(feedId);
+      if (isMiniflux) {
         logger.info('setFeed Miniflux selected', {
           local_feed_id: feedId,
           remote_feed_id: getMinifluxFeedRemoteId(feedId),
           previous_filter: currentFilter.value,
         });
-        currentFilter.value = 'all';
       }
       currentFeedId.value = feedId;
       currentCategory.value = null;
@@ -356,20 +354,21 @@ export const useAppStore = defineStore('app', () => {
           limit,
           offset: (page.value - 1) * limit,
         };
-        if (currentFilter.value === 'unread') filter.status = 'unread';
+        if (showOnlyUnread.value || currentFilter.value === 'unread') filter.status = 'unread';
         if (currentFilter.value === 'favorites') filter.starred = true;
 
         const result = await minifluxStore.fetchEntries(filter as any);
         if (result) {
           const converted = result.entries.map(convertMinifluxEntryToArticle);
           const readCount = converted.filter((article) => article.is_read).length;
-          const unreadCount = converted.filter((article) => !article.is_read).length;
+          const unreadCount = converted.filter((article) => !article.is_read && !article.is_hidden).length;
+          const removedCount = converted.filter((article) => article.is_hidden).length;
           if (append) {
             articles.value = [...articles.value, ...converted];
           } else {
             articles.value = converted;
           }
-          hasMore.value = result.entries.length >= limit;
+          hasMore.value = (page.value * limit) < result.total;
           logMinifluxDiagnostic('fetchArticles Miniflux completed', {
             local_feed_id: currentFeedId.value,
             remote_feed_id: realFeedId,
@@ -380,6 +379,7 @@ export const useAppStore = defineStore('app', () => {
             total: result.total,
             read_count: readCount,
             unread_count: unreadCount,
+            removed_count: removedCount,
             append,
           });
         } else {

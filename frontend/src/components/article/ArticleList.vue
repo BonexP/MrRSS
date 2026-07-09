@@ -102,6 +102,9 @@ const filteredArticles = computed(() => {
 
   let articles = activeFilters.value.length > 0 ? filteredArticlesFromServer.value : store.articles;
 
+  // Always filter out hidden articles (e.g. Miniflux "removed" entries)
+  articles = articles.filter((article) => !article.is_hidden);
+
   // Only apply filter if showOnlyUnread is enabled
   // Using a simpler filter that avoids Set.has() calls when possible
   if (store.showOnlyUnread && temporarilyKeepArticles.value.size > 0) {

@@ -59,16 +59,18 @@ func (l *slogLogger) Error(msg string, args ...any) {
 	logging.WithRequest(l.ctx, logging.Component("miniflux")).ErrorContext(l.ctx, msg, args...)
 }
 
-func countEntriesByStatus(entries []miniflux.Entry) (read, unread int) {
+func countEntriesByStatus(entries []miniflux.Entry) (read, unread, removed int) {
 	for _, entry := range entries {
 		switch entry.Status {
 		case "read":
 			read++
 		case "unread":
 			unread++
+		case "removed":
+			removed++
 		}
 	}
-	return read, unread
+	return read, unread, removed
 }
 
 func counterKeys(counters map[string]int) []string {
@@ -229,6 +231,13 @@ func HandleArticles(h *core.Handler, w http.ResponseWriter, r *http.Request) {
 		filter.Search = v
 	}
 
+	// When no status filter is specified, explicitly request only "read" and "unread"
+	// entries to exclude "removed" entries from the Miniflux API response.
+	// Miniflux API supports repeating the "status" parameter to filter by multiple statuses (v2.0.24+).
+	if filter.Status == "" && len(filter.Statuses) == 0 {
+		filter.Statuses = []string{"read", "unread"}
+	}
+
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 
@@ -260,7 +269,7 @@ func HandleArticles(h *core.Handler, w http.ResponseWriter, r *http.Request) {
 		response.Error(w, err, http.StatusInternalServerError)
 		return
 	}
-	readCount, unreadCount := countEntriesByStatus(result.Entries)
+	readCount, unreadCount, removedCount := countEntriesByStatus(result.Entries)
 	logger.Info("articles completed",
 		"operation", "articles",
 		"endpoint", endpoint,
@@ -274,6 +283,7 @@ func HandleArticles(h *core.Handler, w http.ResponseWriter, r *http.Request) {
 		"total", result.Total,
 		"read_count", readCount,
 		"unread_count", unreadCount,
+		"removed_count", removedCount,
 		"duration_ms", time.Since(start).Milliseconds(),
 	)
 	response.JSON(w, result)
