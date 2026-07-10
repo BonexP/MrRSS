@@ -35,7 +35,7 @@ MrRSS treats Miniflux as the primary RSS server. Instead of duplicating article 
 | `internal/miniflux/client.go` | Miniflux REST API v1 client (all endpoints) |
 | `internal/miniflux/feed_sync.go` | Feed list syncer (lightweight, no article data) |
 | `internal/miniflux/logger.go` | Compatibility logger routed into the unified app log |
-| `internal/handlers/miniflux/miniflux_handlers.go` | HTTP proxy handlers (14 endpoints) |
+| `internal/handlers/miniflux/miniflux_handlers.go` | HTTP proxy handlers (12 registered endpoints) |
 | `internal/routes/other_routes.go` | Route registration for `/api/miniflux/*` |
 | `frontend/src/stores/miniflux.ts` | Pinia store |
 | `frontend/src/utils/logger.ts` | Structured frontend logger and `X-Request-ID` fetch helper |
