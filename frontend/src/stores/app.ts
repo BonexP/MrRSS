@@ -222,7 +222,7 @@ export const useAppStore = defineStore('app', () => {
         const minifluxStore = useMinifluxStore();
         const entryID = article.id < 0 ? -article.id : article.id;
         const remoteFeedId = getMinifluxFeedRemoteId(article.feed_id);
-        const ok = await minifluxStore.updateStatus([entryID], '', favorite);
+        const ok = await minifluxStore.updateStatus([entryID], article.is_read ? 'read' : 'unread', favorite);
         if (!ok) {
           article.is_favorite = previous;
         }
