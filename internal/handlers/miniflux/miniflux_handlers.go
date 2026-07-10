@@ -354,6 +354,34 @@ func HandleUpdateStatus(h *core.Handler, w http.ResponseWriter, r *http.Request)
 
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
+
+	// Route to ToggleBookmark when only star is being toggled (no status change).
+	// This uses the dedicated bookmark endpoint (PUT /v1/entries/{id}/bookmark)
+	// which is available on all Miniflux versions, unlike the "starred" parameter
+	// on PUT /v1/entries which requires Miniflux v2.3.2+.
+	if req.Status == "" && req.Starred != nil {
+		for _, entryID := range req.EntryIDs {
+			if err := client.ToggleBookmark(ctx, entryID); err != nil {
+				logger.Error("bookmark toggle failed",
+					"operation", "toggle_bookmark",
+					"entry_id", entryID,
+					"duration_ms", time.Since(start).Milliseconds(),
+					"error", err,
+				)
+				response.Error(w, err, http.StatusInternalServerError)
+				return
+			}
+		}
+		logger.Info("bookmark toggle completed",
+			"operation", "toggle_bookmark",
+			"entry_count", len(req.EntryIDs),
+			"entry_ids", req.EntryIDs,
+			"duration_ms", time.Since(start).Milliseconds(),
+		)
+		response.JSON(w, map[string]bool{"success": true})
+		return
+	}
+
 	if err := client.UpdateEntries(ctx, req.EntryIDs, req.Status, req.Starred); err != nil {
 		logger.Error("status update failed",
 			"operation", "update_status",
