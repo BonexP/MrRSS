@@ -42,4 +42,3 @@ func TestRequestIDPreservesIncomingHeader(t *testing.T) {
 		t.Fatalf("expected response request id header, got %q", got)
 	}
 }
-

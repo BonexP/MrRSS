@@ -20,4 +20,3 @@ describe('logger utilities', () => {
     expect(createRequestId()).toMatch(/^web-/);
   });
 });
-

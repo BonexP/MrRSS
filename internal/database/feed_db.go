@@ -51,7 +51,13 @@ func (db *DB) AddFeed(feed *models.Feed) (int64, error) {
 	// Check if feed already exists with same URL AND same source type
 	var existingID int64
 	var existingIsFreshRSS bool
-	err := db.QueryRow("SELECT id, COALESCE(is_freshrss_source, 0) FROM feeds WHERE url = ?", feed.URL).Scan(&existingID, &existingIsFreshRSS)
+	var existingIsMiniflux bool
+	err := db.QueryRow(
+		"SELECT id, COALESCE(is_freshrss_source, 0), COALESCE(is_miniflux_source, 0) FROM feeds WHERE url = ? AND COALESCE(is_freshrss_source, 0) = ? AND COALESCE(is_miniflux_source, 0) = ?",
+		feed.URL,
+		feed.IsFreshRSSSource,
+		feed.IsMinifluxSource,
+	).Scan(&existingID, &existingIsFreshRSS, &existingIsMiniflux)
 
 	if err == sql.ErrNoRows {
 		// Feed doesn't exist, insert new
@@ -104,7 +110,7 @@ func (db *DB) AddFeed(feed *models.Feed) (int64, error) {
 	}
 
 	// Feed with same URL exists, check if source type matches
-	sameSource := (existingIsFreshRSS == feed.IsFreshRSSSource)
+	sameSource := existingIsFreshRSS == feed.IsFreshRSSSource && existingIsMiniflux == feed.IsMinifluxSource
 	if !sameSource {
 		// Different source types - create a new feed instead of updating
 		position := feed.Position

@@ -1,9 +1,6 @@
 package database
 
 import (
-	"database/sql"
-	"log"
-
 	"MrRSS/internal/config"
 
 	_ "modernc.org/sqlite"
@@ -115,27 +112,6 @@ func applyAdditionalMigrations(db *DB) error {
 
 	if err := migrateDropUniqueConstraintOnFeeds(db.DB); err != nil {
 		return err
-	}
-
-	// Migration: Add UNIQUE index on (url, is_miniflux_source, is_freshrss_source) to prevent
-	// duplicate feeds of the same source type. Different source types (local, Miniflux, FreshRSS)
-	// can still coexist with the same URL.
-	var indexName string
-	if err := db.QueryRow(`SELECT name FROM sqlite_master WHERE type='index' AND name = 'uq_feeds_url_source'`).Scan(&indexName); err == sql.ErrNoRows {
-		// Clean up any existing duplicates before creating the unique index
-		// Keep the row with the lowest ID for each (url, source_type) group
-		if _, err := db.Exec(`
-			DELETE FROM feeds WHERE id NOT IN (
-				SELECT MIN(id) FROM feeds GROUP BY url, COALESCE(is_miniflux_source, 0), COALESCE(is_freshrss_source, 0)
-			)
-		`); err != nil {
-			log.Printf("Warning: Failed to clean up duplicate feeds before creating unique index: %v", err)
-		}
-		if _, err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS uq_feeds_url_source ON feeds(url, COALESCE(is_miniflux_source, 0), COALESCE(is_freshrss_source, 0))`); err != nil {
-			log.Printf("Warning: Failed to create UNIQUE index uq_feeds_url_source: %v", err)
-		} else {
-			log.Printf("Migration completed: UNIQUE index created on feeds(url, is_miniflux_source, is_freshrss_source)")
-		}
 	}
 
 	return nil

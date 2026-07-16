@@ -1,10 +1,11 @@
 import { defineStore } from 'pinia';
 import { ref, computed, type Ref } from 'vue';
-import type { Article, Feed, Tag, UnreadCounts, RefreshProgress, MinifluxEntry } from '@/types/models';
+import type { Article, Feed, Tag, UnreadCounts, RefreshProgress, MinifluxEntriesResponse, MinifluxEntry } from '@/types/models';
 import type { FilterCondition } from '@/types/filter';
 import { useSettings } from '@/composables/core/useSettings';
-import { useMinifluxStore } from '@/stores/miniflux';
+import { useMinifluxStore, type MinifluxArticleFilter } from '@/stores/miniflux';
 import { createLogger } from '@/utils/logger';
+import { getExclusiveMinifluxFeedIDs, paginateMinifluxEntries } from '@/utils/miniflux';
 
 export type Filter = 'all' | 'unread' | 'favorites' | 'readLater' | 'imageGallery' | '';
 export type ThemePreference = 'light' | 'dark' | 'auto';
@@ -340,6 +341,47 @@ export const useAppStore = defineStore('app', () => {
 
     isLoading.value = true;
     const limit = 50;
+
+    const minifluxCategoryFeedIDs =
+      currentFeedId.value === null && currentCategory.value !== null
+        ? getExclusiveMinifluxFeedIDs(feeds.value, currentCategory.value)
+        : [];
+
+    if (minifluxCategoryFeedIDs.length > 0 && currentFilter.value !== 'readLater') {
+      try {
+        const minifluxStore = useMinifluxStore();
+        const filter: MinifluxArticleFilter = { limit: page.value * limit };
+        if (showOnlyUnread.value || currentFilter.value === 'unread') filter.status = 'unread';
+        if (currentFilter.value === 'favorites') filter.starred = true;
+
+        const responses = await Promise.all(
+          minifluxCategoryFeedIDs.map((feedID) =>
+            minifluxStore.fetchEntries({ ...filter, feed_id: feedID })
+          )
+        );
+        const result = paginateMinifluxEntries(
+          responses.filter((response): response is MinifluxEntriesResponse => response !== null),
+          page.value,
+          limit
+        );
+        const converted = result.entries.map(convertMinifluxEntryToArticle);
+        if (append) {
+          articles.value = [...articles.value, ...converted];
+        } else {
+          articles.value = converted;
+        }
+        hasMore.value = page.value * limit < result.total;
+      } catch (e) {
+        logger.error('fetchArticles Miniflux category error', {
+          category: currentCategory.value,
+          error: String(e),
+        });
+        window.showToast('Error fetching Miniflux articles', 'error');
+      } finally {
+        isLoading.value = false;
+      }
+      return;
+    }
 
     // Route to Miniflux proxy if current feed is a Miniflux feed
     if (currentFeedId.value !== null && isMinifluxFeedId(currentFeedId.value)) {

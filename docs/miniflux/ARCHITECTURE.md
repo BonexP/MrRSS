@@ -44,7 +44,7 @@ A lightweight periodic syncer that keeps the local `feeds` table in sync with Mi
 
 ```
 GET /v1/feeds
-  → match by feed_url in local feeds table
+  → match by feed_url among Miniflux-source rows only
   → insert new feeds (is_miniflux_source=1)
   → update title/category changes
   → remove feeds deleted on server (if no local articles)
@@ -66,9 +66,9 @@ fetchFeeds() in app.ts
   → displayed in sidebar without duplication
 ```
 
-**Article browsing (when a Miniflux feed is clicked):**
+**Article browsing (when a Miniflux feed or an exclusively Miniflux category is selected):**
 ```
-Miniflux feed clicked in sidebar
+Miniflux feed or category selected in sidebar
   → app.ts detects is_miniflux_source
   → routes to minifluxStore.fetchEntries()
   → converts MinifluxEntry → Article in memory
@@ -80,7 +80,7 @@ Miniflux feed clicked in sidebar
 ### Browsing Flow (Read path)
 
 ```
-User clicks Miniflux feed in sidebar
+User clicks a Miniflux feed or an exclusively Miniflux category in sidebar
   │
   ▼
 fetchArticles() in app.ts
@@ -124,7 +124,7 @@ feed_sync.go: SyncFeeds(ctx)
   ├── client.GetFeeds(ctx) → []MinifluxFeed
   │
   └── For each Miniflux feed:
-        ├── Match by feed_url in local feeds table
+        ├── Match by feed_url among Miniflux-source rows only
         │   ├── Found → update title, site_url, category, checked_at
         │   └── Not found → INSERT new feed
         │         (is_miniflux_source = 1, miniflux_feed_id = MF.ID)

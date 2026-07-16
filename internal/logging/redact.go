@@ -68,4 +68,3 @@ func FormatError(err error) string {
 	}
 	return fmt.Sprint(err)
 }
-

@@ -104,4 +104,3 @@ func Args(fields map[string]any) []any {
 	}
 	return args
 }
-

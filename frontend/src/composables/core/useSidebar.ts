@@ -3,6 +3,7 @@ import { useAppStore } from '@/stores/app';
 import { useMinifluxStore } from '@/stores/miniflux';
 import { useI18n } from 'vue-i18n';
 import { openInBrowser } from '@/utils/browser';
+import { getExclusiveMinifluxFeedIDs } from '@/utils/miniflux';
 import type { Feed } from '@/types/models';
 
 interface TreeNode {
@@ -380,11 +381,21 @@ export function useSidebar() {
   // Category actions
   async function handleCategoryAction(action: string, categoryName: string): Promise<void> {
     if (action === 'markAllRead') {
-      // Use the category parameter for the API call
       const category = categoryName === 'uncategorized' ? '' : categoryName;
-      await fetch(`/api/articles/mark-all-read?category=${encodeURIComponent(category)}`, {
-        method: 'POST',
-      });
+      const minifluxFeedIDs = getExclusiveMinifluxFeedIDs(store.feeds, category);
+      if (minifluxFeedIDs.length > 0) {
+        const minifluxStore = useMinifluxStore();
+        const results = await Promise.all(minifluxFeedIDs.map((feedID) => minifluxStore.markFeedAsRead(feedID)));
+        if (!results.every(Boolean)) {
+          window.showToast(t('common.errors.savingSettings'), 'error');
+          return;
+        }
+        await store.fetchArticles();
+      } else {
+        await fetch(`/api/articles/mark-all-read?category=${encodeURIComponent(category)}`, {
+          method: 'POST',
+        });
+      }
       store.fetchUnreadCounts();
       window.showToast(t('article.action.markedAllAsRead'), 'success');
     } else if (action === 'rename') {
