@@ -62,4 +62,3 @@ func SanitizeRequestID(requestID string) string {
 	}
 	return b.String()
 }
-

@@ -213,6 +213,16 @@ func (s *FeedSyncService) createFeedsFromServer(ctx context.Context, feeds []Fee
 	for _, feed := range existingFeeds {
 		if feed.IsMinifluxSource {
 			if !remoteFeedURLs[feed.URL] {
+				var articleCount int
+				if err := s.db.QueryRow("SELECT COUNT(*) FROM articles WHERE feed_id = ?", feed.ID).Scan(&articleCount); err != nil {
+					log.Printf("[Miniflux] Warning: Failed to check local articles for feed '%s': %v", feed.Title, err)
+					continue
+				}
+				if articleCount > 0 {
+					log.Printf("[Miniflux] Keeping removed feed '%s' because it has %d local articles", feed.Title, articleCount)
+					continue
+				}
+
 				log.Printf("[Miniflux] Deleting local Miniflux feed '%s' (removed from server)", feed.Title)
 				err := s.db.DeleteFeed(feed.ID)
 				if err != nil {

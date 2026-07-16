@@ -40,6 +40,8 @@ This document traces how data moves between MrRSS and the Miniflux server.
 
 The only data that flows from Miniflux into local storage is the feed list metadata.
 
+Each remote feed is matched only against local rows marked as Miniflux sources. A local or FreshRSS subscription with the same URL remains a separate record.
+
 ```
 Interval or startup trigger
   │
@@ -91,7 +93,7 @@ fetchFeeds() in app.ts
         └── Local feed: normal, editable
 ```
 
-When the user clicks a Miniflux feed, the `is_miniflux_source` field on the feed object
+When the user clicks a Miniflux feed or an exclusively Miniflux category, the `is_miniflux_source` field on the feed objects
 triggers proxy-routed browsing (see Browsing Flow below).
 
 ## Browsing Flow (Frontend ← Server via Proxy)
@@ -99,7 +101,7 @@ triggers proxy-routed browsing (see Browsing Flow below).
 No local storage is involved in article browsing.
 
 ```
-User clicks Miniflux feed
+User clicks a Miniflux feed or an exclusively Miniflux category
   │
   ▼
 fetchArticles() in app.ts

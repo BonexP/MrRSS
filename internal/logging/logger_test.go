@@ -30,4 +30,3 @@ func TestRequestIDContext(t *testing.T) {
 		t.Fatalf("expected request id from context, got %q", got)
 	}
 }
-
