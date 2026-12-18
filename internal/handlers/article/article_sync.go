@@ -97,12 +97,9 @@ func performImmediateSync(h *core.Handler, syncReq *database.SyncRequest) {
 	// Perform immediate sync
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	err = syncService.SyncArticleStatus(ctx, syncReq.ArticleID, syncReq.ArticleURL, syncReq.Action)
+	err = syncService.SyncArticleStatusSerialized(ctx, syncReq.ArticleID, syncReq.ArticleURL, syncReq.Action)
 	if err != nil {
-		log.Printf("[Immediate Sync] Failed for article %d: %v", syncReq.ArticleID, err)
-		// Enqueue for retry during next global sync
-		_ = h.DB.EnqueueSyncChange(syncReq.ArticleID, syncReq.ArticleURL, syncReq.Action)
-		log.Printf("[Immediate Sync] Enqueued article %d for retry", syncReq.ArticleID)
+		log.Printf("[Immediate Sync] Failed for article %d (queued by status sync): %v", syncReq.ArticleID, err)
 	} else {
 		log.Printf("[Immediate Sync] Success for article %d: %s", syncReq.ArticleID, syncReq.Action)
 	}

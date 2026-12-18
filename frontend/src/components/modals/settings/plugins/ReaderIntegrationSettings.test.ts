@@ -1,4 +1,4 @@
-import { mount } from '@vue/test-utils';
+import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { settingsDefaults } from '@/config/defaults';
 import { InputControl } from '@/components/settings';
@@ -67,6 +67,57 @@ describe('independent reader settings', () => {
     const updated = wrapper.emitted('update:settings')?.[0][0] as SettingsData;
     expect(updated.freshrss_username).toBe('new-user');
     expect(updated.freshrss_api_password).toBe('fresh-password');
+    wrapper.unmount();
+  });
+
+  it('saves only the active provider credentials before starting a sync', async () => {
+    const fetchMock = vi.fn(async (input: string, _init?: RequestInit) => {
+      if (input === '/api/miniflux/sync') return Response.json({ started: true });
+      return Response.json({ last_sync_time: null });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const settings = {
+      ...settingsDefaults,
+      freshrss_enabled: true,
+      freshrss_server_url: 'https://fresh.example',
+      freshrss_username: 'fresh-user',
+      freshrss_api_password: 'fresh-password',
+      miniflux_enabled: true,
+      miniflux_server_url: 'https://mini.example',
+      miniflux_api_key: 'mini-key',
+    } as SettingsData;
+    const wrapper = mount(ReaderIntegrationSettings, { props: { settings, provider: 'miniflux' } });
+
+    await wrapper.find('[data-setting-id="miniflux.syncNow"] button.btn-secondary').trigger('click');
+    await flushPromises();
+
+    const saved = fetchMock.mock.calls.find(([input]) => input === '/api/settings');
+    expect(saved).toBeDefined();
+    expect(JSON.parse(saved?.[1]?.body as string)).toEqual({
+      miniflux_enabled: 'true',
+      miniflux_server_url: 'https://mini.example',
+      miniflux_api_key: 'mini-key',
+    });
+    wrapper.unmount();
+  });
+
+  it.each([
+    ['miniflux', 'setting.freshrss.syncErrors.loginMiniflux'],
+    ['freshrss', 'setting.freshrss.syncErrors.login'],
+  ] as const)('shows the %s-specific login failure text', async (provider, expected) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ last_sync_time: null, last_error: 'login' }))
+    );
+    const settings = {
+      ...settingsDefaults,
+      freshrss_enabled: true,
+      miniflux_enabled: true,
+    } as SettingsData;
+    const wrapper = mount(ReaderIntegrationSettings, { props: { settings, provider } });
+    await flushPromises();
+
+    expect(wrapper.find('[role="status"]').text()).toBe(expected);
     wrapper.unmount();
   });
 });

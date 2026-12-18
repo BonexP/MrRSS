@@ -92,6 +92,29 @@ describe('settings search catalog', () => {
     }
   });
 
+  it('indexes Miniflux by API key and FreshRSS by username and Google Reader password', () => {
+    const ids = (provider: string) =>
+      settingsSearchCatalog.plugins
+        .filter(({ id }) => id?.startsWith(provider + '.'))
+        .map(({ id }) => id);
+
+    expect(ids('miniflux')).toEqual([
+      'miniflux.serverUrl',
+      'miniflux.apiKey',
+      'miniflux.syncNow',
+      'miniflux.autoSyncInterval',
+      'miniflux.syncOnStartup',
+    ]);
+    expect(ids('freshrss')).toEqual([
+      'freshrss.serverUrl',
+      'freshrss.username',
+      'freshrss.apiPassword',
+      'freshrss.syncNow',
+      'freshrss.autoSyncInterval',
+      'freshrss.syncOnStartup',
+    ]);
+  });
+
   it('provides ordered fallback targets for hidden controls and form fields', () => {
     const endpoint = findSettings(desktopIndex, 'DeepL endpoint')[0];
     expect(endpoint?.target).toBe('setting.content.deeplEndpoint');
@@ -585,6 +608,7 @@ describe('functionally related troubleshooting settings', () => {
     ],
     ['Fresh RSS 同步失败', ['plugins:freshrssIntegration', 'plugins:freshrss.serverUrl']],
     ['Miniflux 登不上', ['plugins:minifluxIntegration', 'plugins:miniflux.apiKey']],
+    ['Cannot log in to Miniflux', ['plugins:minifluxIntegration', 'plugins:miniflux.apiKey']],
     [
       'The keyboard shortcuts stopped working',
       ['shortcuts:setting.shortcut.shortcutsEnabled', 'shortcuts:common.action.resetToDefault'],

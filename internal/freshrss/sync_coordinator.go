@@ -33,6 +33,17 @@ func IsSyncRunning(db *database.DB, provider string) bool {
 	return running
 }
 
+// Rapid toggles can start overlapping immediate pushes for the same article.
+// Serializing them keeps a stale remote-state read from inverting a newer local
+// action. ponytail: global lock; use per-article locks if throughput matters.
+var immediateStatusSyncMu sync.Mutex
+
+func (s *BidirectionalSyncService) SyncArticleStatusSerialized(ctx context.Context, articleID int64, articleURL string, action database.SyncAction) error {
+	immediateStatusSyncMu.Lock()
+	defer immediateStatusSyncMu.Unlock()
+	return s.SyncArticleStatus(ctx, articleID, articleURL, action)
+}
+
 // StartSync shares validation, concurrency and cancellation between manual and
 // unattended syncs. A provider can run only one full or single-feed sync.
 func StartSync(parent context.Context, db *database.DB, provider, streamID string) error {

@@ -632,12 +632,9 @@ func (e *Engine) performImmediateSync(syncReq *database.SyncRequest) {
 	// Perform immediate sync
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	err = syncService.SyncArticleStatus(ctx, syncReq.ArticleID, syncReq.ArticleURL, syncReq.Action)
+	err = syncService.SyncArticleStatusSerialized(ctx, syncReq.ArticleID, syncReq.ArticleURL, syncReq.Action)
 	if err != nil {
-		log.Printf("[Rule Sync] Failed for article %d: %v", syncReq.ArticleID, err)
-		// Enqueue for retry during next global sync
-		_ = e.db.EnqueueSyncChange(syncReq.ArticleID, syncReq.ArticleURL, syncReq.Action)
-		log.Printf("[Rule Sync] Enqueued article %d for retry", syncReq.ArticleID)
+		log.Printf("[Rule Sync] Failed for article %d (queued by status sync): %v", syncReq.ArticleID, err)
 	} else {
 		log.Printf("[Rule Sync] Success for article %d: %s", syncReq.ArticleID, syncReq.Action)
 	}

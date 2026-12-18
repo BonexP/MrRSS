@@ -36,7 +36,7 @@ const readerProviders = {
   miniflux: /\bminiflux\b/u,
 };
 const readerSyncFailure = new RegExp(
-  `${failure.source}|登不[上进]|无法登录|登录失败|\\b(?:cant|wont) (?:log|sign) in\\b`,
+  `${failure.source}|登不[上进]|无法登录|登录失败|\\b(?:cannot|cant|wont|unable to) (?:log|sign) in\\b`,
   'u'
 );
 

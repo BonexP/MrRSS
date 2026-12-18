@@ -122,6 +122,9 @@ func TestReaderProvidersKeepIdenticalFeedsAndArticlesIndependent(t *testing.T) {
 	if err := services["freshrss"].SyncArticleStatus(ctx, ids["miniflux"], "https://example.org/1", database.SyncActionStar); err == nil {
 		t.Fatal("foreign article accepted")
 	}
+	if pending, err := db.GetPendingSyncCount("miniflux"); err != nil || pending != 1 {
+		t.Fatalf("foreign status failure enqueued a change: pending=%d err=%v", pending, err)
+	}
 	if _, err := services["miniflux"].applyServerStatus(ctx, "https://example.org/1", true, "is_favorite"); err != nil {
 		t.Fatal(err)
 	}

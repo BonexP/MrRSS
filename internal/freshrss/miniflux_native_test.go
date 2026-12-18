@@ -404,6 +404,53 @@ func TestNativeMinifluxStatusSyncIsIdempotent(t *testing.T) {
 	if fake.toggles != 2 || fake.entries[101].Starred {
 		t.Fatalf("unstar push not idempotent: toggles=%d starred=%v", fake.toggles, fake.entries[101].Starred)
 	}
+	if pending, err := db.GetPendingSyncCount("miniflux"); err != nil || pending != 0 {
+		t.Fatalf("successful immediate syncs queued changes: pending=%d err=%v", pending, err)
+	}
+}
+
+func TestImmediateStatusSyncQueuesFailuresForRetry(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		meStatus   int
+		failToggle bool
+	}{
+		{name: "login failure", meStatus: http.StatusUnauthorized},
+		{name: "push failure", failToggle: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := newNativeSyncTestDB(t)
+			feedID, err := db.AddFeed(&models.Feed{Title: "Remote", URL: "https://example.test/rss", IsFreshRSSSource: true, SyncProvider: "miniflux", FreshRSSStreamID: "42"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := db.SaveArticles(context.Background(), []*models.Article{{FeedID: feedID, Title: "Story", URL: "https://example.test/101", PublishedAt: time.Now()}}); err != nil {
+				t.Fatal(err)
+			}
+			article, err := db.GetArticleByURL("https://example.test/101", "miniflux")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := db.UpdateFreshRSSItemID(article.ID, "101"); err != nil {
+				t.Fatal(err)
+			}
+
+			fake := newFakeMinifluxServer(t, nil, []*miniflux.Entry{testEntry(101, feedID, "Story", article.URL, "unread", false)})
+			fake.meStatus = tc.meStatus
+			fake.failToggle = tc.failToggle
+			service, err := NewReaderSyncService(nativeTestConfig(fake.server.URL), db)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := service.SyncArticleStatus(context.Background(), article.ID, article.URL, database.SyncActionStar); err == nil {
+				t.Fatal("expected immediate sync failure")
+			}
+			pending, err := db.GetPendingSyncChanges(10, "miniflux")
+			if err != nil || len(pending) != 1 || pending[0].Action != database.SyncActionStar {
+				t.Fatalf("retry queue = %+v, %v; want one star action", pending, err)
+			}
+		})
+	}
 }
 
 func TestNativeMinifluxQueuedFavoriteRetriesWithoutDoubleToggle(t *testing.T) {

@@ -163,3 +163,90 @@ func TestReaderSyncGuardAndCancellation(t *testing.T) {
 		t.Fatalf("cancelled sync: %v", err)
 	}
 }
+
+type serializingStatusClient struct {
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (c *serializingStatusClient) Login(context.Context) error { return nil }
+
+func (c *serializingStatusClient) GetSubscriptions(context.Context) ([]Subscription, error) {
+	return nil, nil
+}
+
+func (c *serializingStatusClient) GetStreamContents(context.Context, string, []string, int, string) (*StreamContentsResult, error) {
+	return &StreamContentsResult{}, nil
+}
+
+func (c *serializingStatusClient) MarkAsReadBatch(context.Context, []string) error { return nil }
+
+func (c *serializingStatusClient) MarkAsUnreadBatch(context.Context, []string) error { return nil }
+
+func (c *serializingStatusClient) StarBatch(context.Context, []string) error {
+	select {
+	case c.entered <- struct{}{}:
+	default:
+	}
+	<-c.release
+	return nil
+}
+
+func (c *serializingStatusClient) UnstarBatch(context.Context, []string) error {
+	select {
+	case c.entered <- struct{}{}:
+	default:
+	}
+	<-c.release
+	return nil
+}
+
+func TestImmediateStatusSyncIsSerialized(t *testing.T) {
+	db, err := database.NewDB(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.Init(); err != nil {
+		t.Fatal(err)
+	}
+	feedID, err := db.AddFeed(&models.Feed{Title: "Remote", URL: "https://example.test/rss", IsFreshRSSSource: true, SyncProvider: "miniflux", FreshRSSStreamID: "42"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SaveArticles(context.Background(), []*models.Article{{FeedID: feedID, Title: "Story", URL: "https://example.test/101", PublishedAt: time.Now()}}); err != nil {
+		t.Fatal(err)
+	}
+	article, err := db.GetArticleByURL("https://example.test/101", "miniflux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &serializingStatusClient{entered: make(chan struct{}, 2), release: make(chan struct{})}
+	service := &BidirectionalSyncService{client: client, db: db, provider: "miniflux"}
+	done := make(chan error, 2)
+
+	go func() {
+		done <- service.SyncArticleStatusSerialized(context.Background(), article.ID, article.URL, database.SyncActionStar)
+	}()
+	select {
+	case <-client.entered:
+	case <-time.After(time.Second):
+		close(client.release)
+		t.Fatal("first status sync did not start")
+	}
+	go func() {
+		done <- service.SyncArticleStatusSerialized(context.Background(), article.ID, article.URL, database.SyncActionUnstar)
+	}()
+	select {
+	case <-client.entered:
+		close(client.release)
+		t.Fatal("second status sync started before the first finished")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(client.release)
+	for i := 0; i < 2; i++ {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+}

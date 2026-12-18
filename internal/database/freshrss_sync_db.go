@@ -1,6 +1,7 @@
 package database
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"log"
@@ -50,29 +51,45 @@ func InitFreshRSSSyncTable(db *sql.DB) error {
 	return err
 }
 
-// EnqueueSyncChange adds a state change to the sync queue
+// EnqueueSyncChange adds a state change to the sync queue and replaces any
+// pending action for the same article and state family.
 func (db *DB) EnqueueSyncChange(articleID int64, articleURL string, action SyncAction) error {
 	db.WaitForReady()
 
-	query := `
-	INSERT INTO freshrss_sync_queue (article_id, article_url, sync_action, created_at)
-	VALUES (?, ?, ?, ?)
-	`
+	var family [2]SyncAction
+	switch action {
+	case SyncActionMarkRead, SyncActionMarkUnread:
+		family = [2]SyncAction{SyncActionMarkRead, SyncActionMarkUnread}
+	case SyncActionStar, SyncActionUnstar:
+		family = [2]SyncAction{SyncActionStar, SyncActionUnstar}
+	default:
+		return fmt.Errorf("unsupported sync action %q", action)
+	}
 
-	result, err := db.Exec(query, articleID, articleURL, string(action), time.Now().Unix())
+	tx, err := db.BeginTx(context.Background(), nil)
+	if err != nil {
+		return fmt.Errorf("begin sync queue replacement: %w", err)
+	}
+	defer tx.Rollback()
+
+	// Reader sync pushes one action per family. Keeping only the newest pending
+	// intent prevents a stale action from winning during retry.
+	if _, err := tx.Exec(`DELETE FROM freshrss_sync_queue
+		WHERE synced_at IS NULL AND article_id = ? AND sync_action IN (?, ?)`,
+		articleID, family[0], family[1]); err != nil {
+		return fmt.Errorf("replace pending sync change: %w", err)
+	}
+	result, err := tx.Exec(`INSERT INTO freshrss_sync_queue (article_id, article_url, sync_action, created_at)
+		VALUES (?, ?, ?, ?)`, articleID, articleURL, string(action), time.Now().Unix())
 	if err != nil {
 		return fmt.Errorf("enqueue sync change: %w", err)
 	}
-
-	// Get the ID of the inserted row for verification
-	id, err := result.LastInsertId()
-	if err != nil {
-		log.Printf("[EnqueueSyncChange] Warning: could not get insert ID: %v", err)
-	} else {
-		log.Printf("[EnqueueSyncChange] Successfully enqueued sync item ID=%d: articleID=%d url=%s action=%s",
-			id, articleID, articleURL, action)
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit sync change: %w", err)
 	}
-
+	id, _ := result.LastInsertId()
+	log.Printf("[EnqueueSyncChange] Successfully enqueued sync item ID=%d: articleID=%d url=%s action=%s",
+		id, articleID, articleURL, action)
 	return nil
 }
 

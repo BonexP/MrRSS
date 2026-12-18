@@ -19,6 +19,9 @@ const (
 	maxErrorBodySize = 512
 )
 
+// Kept as a var so tests can exercise the bound without allocating a huge body.
+var maxResponseSize = 32 << 20
+
 // Client talks to a Miniflux server using its native REST API.
 type Client struct {
 	baseURL    string
@@ -36,7 +39,7 @@ func NewClient(serverURL, apiKey string) (*Client, error) {
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
 		return nil, fmt.Errorf("invalid Miniflux server URL")
 	}
-	if parsed.RawQuery != "" || parsed.Fragment != "" {
+	if parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" {
 		return nil, fmt.Errorf("Miniflux server URL must not contain a query or fragment")
 	}
 	root = strings.TrimRight(root, "/")
@@ -54,6 +57,19 @@ func NewClient(serverURL, apiKey string) (*Client, error) {
 		apiKey:  key,
 		httpClient: &http.Client{
 			Timeout: defaultTimeout,
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if len(via) == 0 {
+					return nil
+				}
+				if len(via) >= 10 {
+					return fmt.Errorf("too many Miniflux redirects")
+				}
+				origin := via[0].URL
+				if req.URL.Scheme != origin.Scheme || !strings.EqualFold(req.URL.Host, origin.Host) {
+					return fmt.Errorf("refusing cross-origin Miniflux redirect")
+				}
+				return nil
+			},
 		},
 	}, nil
 }
@@ -151,9 +167,12 @@ func (c *Client) request(ctx context.Context, method, path string, query url.Val
 	}
 	defer resp.Body.Close()
 
-	payload, err := io.ReadAll(resp.Body)
+	payload, err := io.ReadAll(io.LimitReader(resp.Body, int64(maxResponseSize)+1))
 	if err != nil {
 		return fmt.Errorf("read Miniflux response: %w", err)
+	}
+	if len(payload) > maxResponseSize {
+		return fmt.Errorf("Miniflux response too large (over %d bytes)", maxResponseSize)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var apiErr errorResponse
@@ -168,6 +187,9 @@ func (c *Client) request(ctx context.Context, method, path string, query url.Val
 	}
 	if out == nil {
 		return nil
+	}
+	if resp.StatusCode == http.StatusNoContent || len(payload) == 0 {
+		return fmt.Errorf("empty Miniflux response")
 	}
 	if err := json.Unmarshal(payload, out); err != nil {
 		return fmt.Errorf("decode Miniflux response: %w", err)

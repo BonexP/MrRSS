@@ -134,15 +134,23 @@ func (s *BidirectionalSyncService) SyncFeed(ctx context.Context, streamID string
 
 // SyncArticleStatus syncs a single article's status immediately
 // This is called when user manually marks an article as read/unread or starred/unstarred
-// Logic: Immediately push local status to server, overwriting remote
-// If sync fails, the change is added to the queue for later retry
+// Logic: Immediately push local status to server, overwriting remote.
+// Every unsuccessful attempt is queued here exactly once; callers do not retry.
 func (s *BidirectionalSyncService) SyncArticleStatus(ctx context.Context, articleID int64, articleURL string, action database.SyncAction) error {
 	var owner string
 	if err := s.db.QueryRow("SELECT f.sync_provider FROM feeds f JOIN articles a ON a.feed_id = f.id WHERE a.id = ? AND f.is_freshrss_source = 1", articleID).Scan(&owner); err != nil || owner != s.provider {
 		return fmt.Errorf("article does not belong to reader")
 	}
+	enqueueRetry := func() {
+		if err := s.db.EnqueueSyncChange(articleID, articleURL, action); err != nil {
+			log.Printf("[Immediate Sync] Failed to enqueue retry for article %d: %v", articleID, err)
+			return
+		}
+		log.Printf("[Immediate Sync] Enqueued article %d for retry: %s", articleID, action)
+	}
 	// Login to FreshRSS
 	if err := s.client.Login(ctx); err != nil {
+		enqueueRetry()
 		return fmt.Errorf("login failed: %w", err)
 	}
 
@@ -150,6 +158,7 @@ func (s *BidirectionalSyncService) SyncArticleStatus(ctx context.Context, articl
 	article, err := s.db.GetArticleByID(articleID)
 	if err != nil {
 		log.Printf("[Immediate Sync] Failed to get article: %v", err)
+		enqueueRetry()
 		return err
 	}
 
@@ -179,12 +188,7 @@ func (s *BidirectionalSyncService) SyncArticleStatus(ctx context.Context, articl
 
 	if syncErr != nil {
 		log.Printf("[Immediate Sync] ERROR: %v", syncErr)
-		// Add to queue for retry
-		if queueErr := s.db.EnqueueSyncChange(articleID, articleURL, action); queueErr != nil {
-			log.Printf("[Immediate Sync] Failed to enqueue for retry: %v", queueErr)
-		} else {
-			log.Printf("[Immediate Sync] Enqueued for retry due to sync failure")
-		}
+		enqueueRetry()
 		return syncErr
 	}
 
