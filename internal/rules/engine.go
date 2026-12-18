@@ -615,14 +615,19 @@ func (e *Engine) applyAction(articleID int64, action string) error {
 
 // performImmediateSync performs an immediate sync to FreshRSS in a background goroutine
 func (e *Engine) performImmediateSync(syncReq *database.SyncRequest) {
-	serverURL, username, password, provider, err := e.db.GetArticleSyncConfig(syncReq.ArticleID)
-	if err != nil || serverURL == "" || username == "" || password == "" {
-		log.Printf("[Rule Sync] FreshRSS not configured, skipping sync")
+	cfg, err := e.db.GetArticleSyncConfig(syncReq.ArticleID)
+	if err != nil || !cfg.Complete() {
+		log.Printf("[Rule Sync] %s not configured, skipping sync", cfg.Provider)
 		return
 	}
 
 	// Create sync service
-	syncService := freshrss.NewBidirectionalSyncServiceForProvider(serverURL, username, password, provider, e.db)
+	syncService, err := freshrss.NewReaderSyncService(cfg, e.db)
+	if err != nil {
+		log.Printf("[Rule Sync] Failed to initialize %s client for article %d: %v", cfg.Provider, syncReq.ArticleID, err)
+		_ = e.db.EnqueueSyncChange(syncReq.ArticleID, syncReq.ArticleURL, syncReq.Action)
+		return
+	}
 
 	// Perform immediate sync
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)

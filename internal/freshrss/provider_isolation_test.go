@@ -29,20 +29,48 @@ func TestReaderProvidersKeepIdenticalFeedsAndArticlesIndependent(t *testing.T) {
 	services := map[string]*BidirectionalSyncService{}
 	ids := map[string]int64{}
 	for _, provider := range []string{"freshrss", "miniflux"} {
-		services[provider] = NewBidirectionalSyncServiceForProvider("https://"+provider+".example", "reader", "password", provider, db)
-		for key, value := range map[string]string{"enabled": "true", "server_url": "https://" + provider + ".example", "username": "reader"} {
+		cfg := database.ReaderConfig{
+			Provider:  provider,
+			ServerURL: "https://" + provider + ".example",
+		}
+		if provider == "miniflux" {
+			cfg.APIKey = "password"
+		} else {
+			cfg.Username = "reader"
+			cfg.Password = "password"
+		}
+		services[provider], err = NewReaderSyncService(cfg, db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for key, value := range map[string]string{"enabled": "true", "server_url": cfg.ServerURL} {
 			if err := db.SetSetting(provider+"_"+key, value); err != nil {
 				t.Fatal(err)
 			}
 		}
-		if err := db.SetEncryptedSetting(provider+"_api_password", "password"); err != nil {
-			t.Fatal(err)
+		if provider == "miniflux" {
+			if err := db.SetEncryptedSetting("miniflux_api_key", "password"); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			if err := db.SetSetting("freshrss_username", "reader"); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.SetEncryptedSetting("freshrss_api_password", "password"); err != nil {
+				t.Fatal(err)
+			}
 		}
-		subs := []Subscription{{ID: "feed/1", URL: "https://example.org/rss", Title: "Shared feed", Categories: []Category{{ID: "user/-/label/News", Label: "News"}}}}
+		streamID := "feed/1"
+		articleID := provider + "-item"
+		if provider == "miniflux" {
+			streamID = "1"
+			articleID = "123"
+		}
+		subs := []Subscription{{ID: streamID, URL: "https://example.org/rss", Title: "Shared feed", Categories: []Category{{ID: "user/-/label/News", Label: "News"}}}}
 		if _, err := services[provider].createFeedsFromSubscriptions(ctx, subs); err != nil {
 			t.Fatal(err)
 		}
-		article := Article{ID: provider + "-item", Title: "Article", URL: "https://example.org/1", Content: "<p>" + provider + "</p>", OriginStreamID: "feed/1", Published: time.Now()}
+		article := Article{ID: articleID, Title: "Article", URL: "https://example.org/1", Content: "<p>" + provider + "</p>", OriginStreamID: streamID, Published: time.Now()}
 		if _, err := services[provider].saveArticlesFromServer(ctx, []Article{article}); err != nil {
 			t.Fatal(err)
 		}

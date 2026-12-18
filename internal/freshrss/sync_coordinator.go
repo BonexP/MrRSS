@@ -49,8 +49,8 @@ func StartSync(parent context.Context, db *database.DB, provider, streamID strin
 	if err != nil || enabled != "true" {
 		return fmt.Errorf("reader sync is disabled")
 	}
-	serverURL, username, password, err := db.GetReaderConfig(provider)
-	if err != nil || serverURL == "" || username == "" || password == "" {
+	cfg, err := db.GetReaderConfig(provider)
+	if err != nil || !cfg.Complete() {
 		return fmt.Errorf("reader settings incomplete")
 	}
 	if streamID != "" {
@@ -63,7 +63,11 @@ func StartSync(parent context.Context, db *database.DB, provider, streamID strin
 	if !acquired {
 		return ErrSyncRunning
 	}
-	service := NewBidirectionalSyncServiceForProvider(serverURL, username, password, provider, db)
+	service, err := NewReaderSyncService(cfg, db)
+	if err != nil {
+		release()
+		return fmt.Errorf("reader settings incomplete: %w", err)
+	}
 	go func() {
 		defer release()
 		var syncErr error

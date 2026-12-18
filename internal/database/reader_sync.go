@@ -4,12 +4,33 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 )
 
-// Reader providers share the Google Reader protocol, but never credentials or data ownership.
+// Reader providers never share credentials or data ownership.
 func ValidReaderProvider(provider string) bool {
 	return provider == "freshrss" || provider == "miniflux"
+}
+
+// ReaderConfig contains the provider-specific connection settings.
+type ReaderConfig struct {
+	Provider  string
+	ServerURL string
+	Username  string
+	Password  string
+	APIKey    string
+}
+
+// Complete reports whether all credentials required by the provider are present.
+func (c ReaderConfig) Complete() bool {
+	if !ValidReaderProvider(c.Provider) || strings.TrimSpace(c.ServerURL) == "" {
+		return false
+	}
+	if c.Provider == "miniflux" {
+		return strings.TrimSpace(c.APIKey) != ""
+	}
+	return strings.TrimSpace(c.Username) != "" && c.Password != ""
 }
 
 // UpdateReaderFeedStreamIDs updates the server IDs without changing local feed IDs.
@@ -103,52 +124,93 @@ func migrateReaderProviders(db *sql.DB) error {
 	if err = tx.QueryRow("SELECT value FROM settings WHERE key = 'reader_providers_migrated'").Scan(&done); err != nil && err != sql.ErrNoRows {
 		return err
 	}
-	if done == "1" {
-		return tx.Commit()
-	}
-	if err = tx.QueryRow("SELECT value FROM settings WHERE key = 'freshrss_provider'").Scan(&legacy); err != nil && err != sql.ErrNoRows {
-		return err
-	}
-	if legacy == "miniflux" {
-		for _, suffix := range []string{"enabled", "server_url", "username", "api_password", "auto_sync_interval", "sync_on_startup", "last_sync_time"} {
-			// Copy encrypted values verbatim: migration must not decrypt or log credentials.
-			if _, err = tx.Exec("INSERT OR REPLACE INTO settings (key, value) SELECT ?, value FROM settings WHERE key = ?", "miniflux_"+suffix, "freshrss_"+suffix); err != nil {
+	if done != "1" {
+		if err = tx.QueryRow("SELECT value FROM settings WHERE key = 'freshrss_provider'").Scan(&legacy); err != nil && err != sql.ErrNoRows {
+			return err
+		}
+		if legacy == "miniflux" {
+			// Google Reader credentials cannot be converted to a native API key.
+			// Keep the synced data and non-secret settings, but require the user
+			// to enter an API key and explicitly re-enable Miniflux.
+			for _, suffix := range []string{"server_url", "auto_sync_interval", "last_sync_time"} {
+				if _, err = tx.Exec("INSERT OR REPLACE INTO settings (key, value) SELECT ?, value FROM settings WHERE key = ?", "miniflux_"+suffix, "freshrss_"+suffix); err != nil {
+					return err
+				}
+			}
+			if _, err = tx.Exec("UPDATE feeds SET sync_provider = 'miniflux' WHERE is_freshrss_source = 1"); err != nil {
+				return err
+			}
+			if _, err = tx.Exec("UPDATE settings SET value = '' WHERE key IN ('freshrss_server_url', 'freshrss_username', 'freshrss_api_password', 'freshrss_last_sync_time')"); err != nil {
+				return err
+			}
+			if _, err = tx.Exec("UPDATE settings SET value = 'false' WHERE key IN ('freshrss_enabled', 'freshrss_sync_on_startup', 'miniflux_enabled', 'miniflux_sync_on_startup')"); err != nil {
+				return err
+			}
+			if _, err = tx.Exec("UPDATE settings SET value = '0' WHERE key = 'freshrss_auto_sync_interval'"); err != nil {
 				return err
 			}
 		}
-		if _, err = tx.Exec("UPDATE feeds SET sync_provider = 'miniflux' WHERE is_freshrss_source = 1"); err != nil {
-			return err
-		}
-		if _, err = tx.Exec("UPDATE settings SET value = '' WHERE key IN ('freshrss_server_url', 'freshrss_username', 'freshrss_api_password', 'freshrss_last_sync_time')"); err != nil {
-			return err
-		}
-		if _, err = tx.Exec("UPDATE settings SET value = 'false' WHERE key IN ('freshrss_enabled', 'freshrss_sync_on_startup')"); err != nil {
-			return err
-		}
-		if _, err = tx.Exec("UPDATE settings SET value = '0' WHERE key = 'freshrss_auto_sync_interval'"); err != nil {
+		if _, err = tx.Exec("INSERT OR REPLACE INTO settings (key,value) VALUES ('freshrss_provider','freshrss'), ('reader_providers_migrated','1')"); err != nil {
 			return err
 		}
 	}
-	if _, err = tx.Exec("INSERT OR REPLACE INTO settings (key,value) VALUES ('freshrss_provider','freshrss'), ('reader_providers_migrated','1')"); err != nil {
+
+	// Upgrades from the Google Reader-based Miniflux implementation cannot
+	// reuse its username/password. Preserve synced data, disable background
+	// sync, and remove the unusable credentials once.
+	var nativeMigrated string
+	if err = tx.QueryRow("SELECT value FROM settings WHERE key = 'miniflux_native_migrated'").Scan(&nativeMigrated); err != nil && err != sql.ErrNoRows {
 		return err
+	}
+	if nativeMigrated != "1" {
+		var oldUsername, oldPassword, apiKey string
+		if err = tx.QueryRow("SELECT COALESCE((SELECT value FROM settings WHERE key = 'miniflux_username'), '')").Scan(&oldUsername); err != nil {
+			return err
+		}
+		if err = tx.QueryRow("SELECT COALESCE((SELECT value FROM settings WHERE key = 'miniflux_api_password'), '')").Scan(&oldPassword); err != nil {
+			return err
+		}
+		if err = tx.QueryRow("SELECT COALESCE((SELECT value FROM settings WHERE key = 'miniflux_api_key'), '')").Scan(&apiKey); err != nil {
+			return err
+		}
+		if (strings.TrimSpace(oldUsername) != "" || strings.TrimSpace(oldPassword) != "") && strings.TrimSpace(apiKey) == "" {
+			if _, err = tx.Exec("UPDATE settings SET value = 'false' WHERE key IN ('miniflux_enabled', 'miniflux_sync_on_startup')"); err != nil {
+				return err
+			}
+			if _, err = tx.Exec("UPDATE settings SET value = '' WHERE key IN ('miniflux_username', 'miniflux_api_password')"); err != nil {
+				return err
+			}
+		}
+		if _, err = tx.Exec("INSERT OR REPLACE INTO settings (key,value) VALUES ('miniflux_native_migrated','1')"); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
 
-func (db *DB) GetReaderConfig(provider string) (serverURL, username, password string, err error) {
+func (db *DB) GetReaderConfig(provider string) (ReaderConfig, error) {
+	cfg := ReaderConfig{Provider: provider}
 	if !ValidReaderProvider(provider) {
-		return "", "", "", fmt.Errorf("invalid reader provider")
+		return cfg, fmt.Errorf("invalid reader provider")
 	}
-	serverURL, err = db.GetSetting(provider + "_server_url")
+	serverURL, err := db.GetSetting(provider + "_server_url")
+	cfg.ServerURL = serverURL
 	if err != nil {
-		return
+		return cfg, err
 	}
-	username, err = db.GetSetting(provider + "_username")
+	if provider == "miniflux" {
+		apiKey, err := db.GetEncryptedSetting("miniflux_api_key")
+		cfg.APIKey = apiKey
+		return cfg, err
+	}
+	username, err := db.GetSetting(provider + "_username")
+	cfg.Username = username
 	if err != nil {
-		return
+		return cfg, err
 	}
-	password, err = db.GetEncryptedSetting(provider + "_api_password")
-	return
+	password, err := db.GetEncryptedSetting(provider + "_api_password")
+	cfg.Password = password
+	return cfg, err
 }
 
 func (db *DB) FeedSyncProvider(feedID int64) string {
@@ -168,18 +230,17 @@ func (db *DB) FeedSyncEnabled(feedID int64) bool {
 	return enabled == "true"
 }
 
-func (db *DB) GetArticleSyncConfig(articleID int64) (serverURL, username, password, provider string, err error) {
+func (db *DB) GetArticleSyncConfig(articleID int64) (ReaderConfig, error) {
+	var cfg ReaderConfig
 	var feedID int64
-	if err = db.QueryRow("SELECT feed_id FROM articles WHERE id = ?", articleID).Scan(&feedID); err != nil {
-		return
+	if err := db.QueryRow("SELECT feed_id FROM articles WHERE id = ?", articleID).Scan(&feedID); err != nil {
+		return cfg, err
 	}
-	provider = db.FeedSyncProvider(feedID)
+	provider := db.FeedSyncProvider(feedID)
 	if !db.FeedSyncEnabled(feedID) {
-		err = fmt.Errorf("reader sync is disabled")
-		return
+		return cfg, fmt.Errorf("reader sync is disabled")
 	}
-	serverURL, username, password, err = db.GetReaderConfig(provider)
-	return
+	return db.GetReaderConfig(provider)
 }
 
 func (db *DB) ReaderSyncEnabled() bool {

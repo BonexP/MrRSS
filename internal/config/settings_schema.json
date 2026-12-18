@@ -872,19 +872,12 @@
       "encrypted": false,
       "frontend_key": "miniflux_server_url"
     },
-    "miniflux_username": {
-      "type": "string",
-      "default": "",
-      "category": "integrations",
-      "encrypted": false,
-      "frontend_key": "miniflux_username"
-    },
-    "miniflux_api_password": {
+    "miniflux_api_key": {
       "type": "string",
       "default": "",
       "category": "integrations",
       "encrypted": true,
-      "frontend_key": "miniflux_api_password"
+      "frontend_key": "miniflux_api_key"
     },
     "miniflux_auto_sync_interval": {
       "type": "int",

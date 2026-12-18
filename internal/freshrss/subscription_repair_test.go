@@ -129,8 +129,9 @@ func TestFreshRSSRetriesAnArticlePageAfterBodyTimeout(t *testing.T) {
 	defer server.Close()
 
 	service := NewBidirectionalSyncService(server.URL, "reader", "test-password", nil)
-	service.client.authToken = "test-token"
-	service.client.httpClient.Timeout = 200 * time.Millisecond
+	client := service.client.(*Client)
+	client.authToken = "test-token"
+	client.httpClient.Timeout = 200 * time.Millisecond
 	articles, err := service.fetchAllArticles(t.Context(), "feed/42", 10000)
 	if err != nil || len(articles) != 1 || requests.Load() != 3 {
 		t.Fatalf("expected all pages after a retry: articles=%d requests=%d error=%v", len(articles), requests.Load(), err)

@@ -80,14 +80,19 @@ func HandleToggleFavoriteWithImmediateSync(h *core.Handler, w http.ResponseWrite
 
 // performImmediateSync performs an immediate sync to FreshRSS in a background goroutine
 func performImmediateSync(h *core.Handler, syncReq *database.SyncRequest) {
-	serverURL, username, password, provider, err := h.DB.GetArticleSyncConfig(syncReq.ArticleID)
-	if err != nil || serverURL == "" || username == "" || password == "" {
-		log.Printf("[Immediate Sync] FreshRSS not configured, skipping sync")
+	cfg, err := h.DB.GetArticleSyncConfig(syncReq.ArticleID)
+	if err != nil || !cfg.Complete() {
+		log.Printf("[Immediate Sync] %s not configured, skipping sync", cfg.Provider)
 		return
 	}
 
 	// Create sync service
-	syncService := freshrss.NewBidirectionalSyncServiceForProvider(serverURL, username, password, provider, h.DB)
+	syncService, err := freshrss.NewReaderSyncService(cfg, h.DB)
+	if err != nil {
+		log.Printf("[Immediate Sync] Failed to initialize %s client for article %d: %v", cfg.Provider, syncReq.ArticleID, err)
+		_ = h.DB.EnqueueSyncChange(syncReq.ArticleID, syncReq.ArticleURL, syncReq.Action)
+		return
+	}
 
 	// Perform immediate sync
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)

@@ -214,7 +214,7 @@ describe('settings intent ranking', () => {
   it.each([
     ['文章 font size', 'reading:setting.typography.contentFontSize'],
     ['正文 font family', 'reading:setting.typography.contentFontFamily'],
-    ['Miniflux API 密码', 'plugins:miniflux.apiPassword'],
+    ['Miniflux API 密钥', 'plugins:miniflux.apiKey'],
   ])('drops partial matches that ignore part of the mixed-language query %s', (query, id) => {
     expect(findSettings(desktopIndex, query).map((result) => result.id)).toEqual([id]);
   });
@@ -350,7 +350,7 @@ describe('settings intent ranking', () => {
     ['import and export subscriptions', ['feeds:modal.opml.import', 'feeds:modal.opml.export']],
     ['OPML 导出和导入', ['feeds:modal.opml.export', 'feeds:modal.opml.import']],
     ['导入或导出规则', ['rules:setting.rule.importRules', 'rules:setting.rule.exportRules']],
-    ['Miniflux 用户名和密码', ['plugins:miniflux.username', 'plugins:miniflux.apiPassword']],
+    ['Miniflux server URL and API key', ['plugins:miniflux.serverUrl', 'plugins:miniflux.apiKey']],
     [
       'proxy host or port',
       ['network:setting.network.proxyHost', 'network:setting.network.proxyPort'],
@@ -584,7 +584,7 @@ describe('functionally related troubleshooting settings', () => {
       ],
     ],
     ['Fresh RSS 同步失败', ['plugins:freshrssIntegration', 'plugins:freshrss.serverUrl']],
-    ['Miniflux 登不上', ['plugins:minifluxIntegration', 'plugins:miniflux.apiPassword']],
+    ['Miniflux 登不上', ['plugins:minifluxIntegration', 'plugins:miniflux.apiKey']],
     [
       'The keyboard shortcuts stopped working',
       ['shortcuts:setting.shortcut.shortcutsEnabled', 'shortcuts:common.action.resetToDefault'],
@@ -684,7 +684,7 @@ describe('settings related to completing a task', () => {
       [
         'plugins:minifluxIntegration',
         'plugins:miniflux.serverUrl',
-        'plugins:miniflux.apiPassword',
+        'plugins:miniflux.apiKey',
         'plugins:miniflux.syncNow',
       ],
     ],

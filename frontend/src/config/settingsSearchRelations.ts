@@ -154,7 +154,7 @@ const troubleshooting: readonly TroubleshootingIntent[] = [
     controls: (context?: SettingsSearchContext) => [
       target('plugins:' + provider + 'Integration'),
       target('plugins:' + provider + '.serverUrl'),
-      target('plugins:' + provider + '.apiPassword'),
+      target('plugins:' + provider + (provider === 'miniflux' ? '.apiKey' : '.apiPassword')),
       networkProxy(context),
     ],
   })),
@@ -403,8 +403,12 @@ const workflows: readonly SettingWorkflow[] = [
     controls: () => [
       target('plugins:' + provider + 'Integration'),
       target('plugins:' + provider + '.serverUrl'),
-      target('plugins:' + provider + '.username'),
-      target('plugins:' + provider + '.apiPassword'),
+      ...(provider === 'miniflux'
+        ? [target('plugins:' + provider + '.apiKey')]
+        : [
+            target('plugins:' + provider + '.username'),
+            target('plugins:' + provider + '.apiPassword'),
+          ]),
       target('plugins:' + provider + '.syncNow'),
     ],
   })),

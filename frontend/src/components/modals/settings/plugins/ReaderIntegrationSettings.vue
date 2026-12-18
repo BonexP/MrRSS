@@ -14,13 +14,23 @@ const { t } = useI18n();
 const store = useAppStore();
 const name = computed(() => (props.provider === 'miniflux' ? 'Miniflux' : 'FreshRSS'));
 type Field =
-  'enabled' | 'server_url' | 'username' | 'api_password' | 'auto_sync_interval' | 'sync_on_startup';
+  | 'enabled'
+  | 'server_url'
+  | 'username'
+  | 'api_password'
+  | 'api_key'
+  | 'auto_sync_interval'
+  | 'sync_on_startup';
 function key(field: Field) {
   return `${props.provider}_${field}` as const;
 }
+function settingValue(field: Field): string | boolean | number {
+  const value = (props.settings as unknown as Record<string, unknown>)[key(field)];
+  return (value ?? '') as string | boolean | number;
+}
 const enabled = computed(() => props.settings[`${props.provider}_enabled`]);
 function update(field: Field, value: string | boolean | number) {
-  emit('update:settings', { ...props.settings, [key(field)]: value });
+  emit('update:settings', { ...props.settings, [key(field)]: value } as SettingsData);
 }
 async function toggle(event: Event) {
   const target = event.target as HTMLInputElement;
@@ -67,10 +77,12 @@ async function syncNow() {
   requestingSync.value = true;
   try {
     // Persist this integration's current values before starting sync, even if autosave is pending.
+    const credentialFields: Field[] =
+      props.provider === 'miniflux' ? ['api_key'] : ['username', 'api_password'];
     const body = Object.fromEntries(
-      (['enabled', 'server_url', 'username', 'api_password'] as Field[]).map((field) => [
+      (['enabled', 'server_url', ...credentialFields] as Field[]).map((field) => [
         key(field),
-        String(props.settings[key(field)]),
+        String(settingValue(field)),
       ])
     );
     const saved = await fetch('/api/settings', {
@@ -93,6 +105,13 @@ async function syncNow() {
   } finally {
     requestingSync.value = false;
   }
+}
+function syncErrorText(error: ReaderSyncStatus['last_error']): string {
+  if (!error) return '';
+  if (error === 'login' && props.provider === 'miniflux') {
+    return t('setting.freshrss.syncErrors.loginMiniflux');
+  }
+  return t(`setting.freshrss.syncErrors.${error}`);
 }
 onMounted(() => {
   void status();
@@ -134,29 +153,46 @@ onBeforeUnmount(() => {
           @update:model-value="update('server_url', $event)"
         />
       </SubSettingItem>
-      <SubSettingItem
-        :data-setting-id="provider + '.username'" :title="t('setting.freshrss.username')"
-        required
-      >
-        <InputControl
-          :model-value="settings[`${provider}_username`]"
-          :placeholder="t('setting.freshrss.usernamePlaceholder')"
-          width="md"
-          @update:model-value="update('username', $event)"
-        />
-      </SubSettingItem>
-      <SubSettingItem
-        :data-setting-id="provider + '.apiPassword'" :title="t('setting.freshrss.apiPassword')"
-        :description="t('setting.freshrss.apiPasswordDesc')"
-      >
-        <InputControl
-          type="password"
-          :model-value="settings[`${provider}_api_password`]"
-          :placeholder="t('setting.freshrss.apiPasswordPlaceholder')"
-          width="md"
-          @update:model-value="update('api_password', $event)"
-        />
-      </SubSettingItem>
+      <template v-if="provider === 'miniflux'">
+        <SubSettingItem
+          :data-setting-id="provider + '.apiKey'" :title="t('setting.freshrss.apiKey')"
+          :description="t('setting.freshrss.apiKeyDesc')"
+          required
+        >
+          <InputControl
+            type="password"
+            :model-value="settings.miniflux_api_key"
+            :placeholder="t('setting.freshrss.apiKeyPlaceholder')"
+            width="md"
+            @update:model-value="update('api_key', $event)"
+          />
+        </SubSettingItem>
+      </template>
+      <template v-else>
+        <SubSettingItem
+          :data-setting-id="provider + '.username'" :title="t('setting.freshrss.username')"
+          required
+        >
+          <InputControl
+            :model-value="settings.freshrss_username"
+            :placeholder="t('setting.freshrss.usernamePlaceholder')"
+            width="md"
+            @update:model-value="update('username', $event)"
+          />
+        </SubSettingItem>
+        <SubSettingItem
+          :data-setting-id="provider + '.apiPassword'" :title="t('setting.freshrss.apiPassword')"
+          :description="t('setting.freshrss.apiPasswordDesc')"
+        >
+          <InputControl
+            type="password"
+            :model-value="settings.freshrss_api_password"
+            :placeholder="t('setting.freshrss.apiPasswordPlaceholder')"
+            width="md"
+            @update:model-value="update('api_password', $event)"
+          />
+        </SubSettingItem>
+      </template>
       <SubSettingItem :data-setting-id="provider + '.syncNow'" :title="t('setting.freshrss.syncNow')" :description="t('setting.freshrss.syncNowDesc')">
         <template #meta>
           {{ t('setting.freshrss.lastSync') }}:
@@ -170,7 +206,7 @@ onBeforeUnmount(() => {
             class="mt-1 wrap-anywhere text-xs text-[var(--overlay-danger)]"
             role="status"
           >
-            {{ t(`setting.freshrss.syncErrors.${lastError}`) }}
+            {{ syncErrorText(lastError) }}
           </div>
         </template>
         <button

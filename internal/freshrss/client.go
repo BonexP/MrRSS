@@ -22,17 +22,15 @@ type Client struct {
 	baseURL    string
 	username   string
 	password   string
-	provider   Provider
 	authToken  string
 	httpClient *http.Client
 }
 
-// Provider identifies a Google Reader-compatible server implementation.
+// Provider identifies a reader integration.
 type Provider string
 
 const (
 	ProviderFreshRSS Provider = "freshrss"
-	ProviderMiniflux Provider = "miniflux"
 )
 
 // NewClient creates a new FreshRSS API client
@@ -46,29 +44,6 @@ func NewClient(serverURL, username, password string) *Client {
 		baseURL:  serverURL,
 		username: username,
 		password: password,
-		provider: ProviderFreshRSS,
-		httpClient: &http.Client{
-			Timeout: 30 * time.Second,
-			Transport: &http.Transport{
-				TLSClientConfig: &tls.Config{InsecureSkipVerify: false},
-			},
-		},
-	}
-}
-
-// NewClientForProvider creates a Google Reader API client for the selected
-// server. FreshRSS exposes the API below /api/greader.php, whereas Miniflux
-// exposes it directly below its configured base URL.
-func NewClientForProvider(serverURL, username, password, provider string) *Client {
-	if Provider(provider) != ProviderMiniflux {
-		return NewClient(serverURL, username, password)
-	}
-
-	return &Client{
-		baseURL:  strings.TrimSuffix(serverURL, "/"),
-		username: username,
-		password: password,
-		provider: ProviderMiniflux,
 		httpClient: &http.Client{
 			Timeout: 30 * time.Second,
 			Transport: &http.Transport{
@@ -347,10 +322,6 @@ func (c *Client) GetStreamContents(ctx context.Context, streamID string, exclude
 	if c.authToken == "" {
 		return nil, fmt.Errorf("not authenticated")
 	}
-	if c.provider == ProviderMiniflux {
-		return c.getMinifluxStreamContents(ctx, streamID, excludeTypes, maxItems, continuationToken)
-	}
-
 	// Build URL with parameters
 	params := url.Values{}
 	params.Set("output", "json")
@@ -410,82 +381,6 @@ func (c *Client) getFreshRSSStreamContents(ctx context.Context, streamURL string
 	return decodeGoogleReaderStreamContents(resp.Body)
 }
 
-// getMinifluxStreamContents fetches entry IDs first because Miniflux exposes
-// Google Reader item content through stream/items/contents rather than the
-// stream/contents endpoint used by FreshRSS.
-func (c *Client) getMinifluxStreamContents(ctx context.Context, streamID string, excludeTypes []string, maxItems int, continuationToken string) (*StreamContentsResult, error) {
-	params := url.Values{}
-	params.Set("output", "json")
-	params.Set("s", streamID)
-	params.Set("n", fmt.Sprintf("%d", maxItems))
-	if continuationToken != "" {
-		params.Set("c", continuationToken)
-	}
-	for _, exclude := range excludeTypes {
-		params.Add("xt", exclude)
-	}
-
-	requestURL := c.baseURL + "/reader/api/0/stream/items/ids?" + params.Encode()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL, nil)
-	if err != nil {
-		return nil, fmt.Errorf("create Miniflux item IDs request: %w", err)
-	}
-	req.Header.Set("Authorization", "GoogleLogin auth="+c.authToken)
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("Miniflux item IDs request: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("Miniflux item IDs request failed with status %d", resp.StatusCode)
-	}
-
-	var ids struct {
-		ItemRefs []struct {
-			ID string `json:"id"`
-		} `json:"itemRefs"`
-		Continuation string `json:"continuation,omitempty"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&ids); err != nil {
-		return nil, fmt.Errorf("decode Miniflux item IDs response: %w", err)
-	}
-	if len(ids.ItemRefs) == 0 {
-		return &StreamContentsResult{Continuation: ids.Continuation}, nil
-	}
-
-	token, err := c.GetToken(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("get Miniflux write token: %w", err)
-	}
-	data := url.Values{"T": {token}, "output": {"json"}}
-	for _, item := range ids.ItemRefs {
-		data.Add("i", item.ID)
-	}
-
-	req, err = http.NewRequestWithContext(ctx, http.MethodPost,
-		c.baseURL+"/reader/api/0/stream/items/contents", strings.NewReader(data.Encode()))
-	if err != nil {
-		return nil, fmt.Errorf("create Miniflux item contents request: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	resp, err = c.httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("Miniflux item contents request: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("Miniflux item contents request failed with status %d", resp.StatusCode)
-	}
-
-	result, err := decodeGoogleReaderStreamContents(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("decode stream contents response: %w", err)
-	}
-	result.Continuation = ids.Continuation
-	return result, nil
-}
-
 type googleReaderStreamContents struct {
 	Updated      int64  `json:"updated"`
 	Continuation string `json:"continuation,omitempty"`
@@ -542,7 +437,7 @@ func decodeGoogleReaderStreamContents(body io.Reader) (*StreamContentsResult, er
 }
 
 func googleReaderUpdatedTime(value int64) time.Time {
-	// FreshRSS reports crawlTimeMsec, while Miniflux reports Unix seconds.
+	// Google Reader timestamps may be seconds or milliseconds.
 	if value > 100_000_000_000 {
 		value /= 1000
 	}

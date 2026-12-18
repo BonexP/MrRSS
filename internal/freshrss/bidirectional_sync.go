@@ -27,24 +27,17 @@ type SyncResult struct {
 
 // BidirectionalSyncService handles bidirectional synchronization
 type BidirectionalSyncService struct {
-	client   *Client
+	client   readerClient
 	db       *database.DB
 	provider string
 }
 
 // NewBidirectionalSyncService creates a new bidirectional sync service
 func NewBidirectionalSyncService(serverURL, username, password string, db *database.DB) *BidirectionalSyncService {
-	return NewBidirectionalSyncServiceForProvider(serverURL, username, password, string(ProviderFreshRSS), db)
-}
-
-// NewBidirectionalSyncServiceForProvider creates a sync service for a
-// Google Reader-compatible server such as FreshRSS or Miniflux.
-func NewBidirectionalSyncServiceForProvider(serverURL, username, password, provider string, db *database.DB) *BidirectionalSyncService {
-	client := NewClientForProvider(serverURL, username, password, provider)
 	return &BidirectionalSyncService{
-		client:   client,
+		client:   NewClient(serverURL, username, password),
 		db:       db,
-		provider: string(client.provider),
+		provider: string(ProviderFreshRSS),
 	}
 }
 
@@ -59,7 +52,7 @@ var (
 
 func (s *BidirectionalSyncService) Sync(ctx context.Context) (*SyncResult, error) {
 	pullTimeout := syncStageTimeout
-	if s.client.provider == ProviderFreshRSS {
+	if s.provider == string(ProviderFreshRSS) {
 		pullTimeout = freshRSSPullTimeout
 	}
 	return s.syncWithTimeout(ctx, pullTimeout, syncStageTimeout)
